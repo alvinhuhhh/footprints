@@ -12,6 +12,16 @@ dist
 dist-ssr
 *.local
 
+# Local environment configuration (commit .env.example instead)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Cloudflare
+.wrangler
+.dev.vars
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
