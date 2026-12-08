@@ -1,129 +1,205 @@
 # Architecture
 
-Footprints is a fully client-side React single-page app. It loads a JSON list of memories, renders them on a Leaflet map, and resolves photos either from the app origin or from a public Cloudflare R2 bucket. There is no API, database, Worker-side logic, or runtime secret.
+Footprints is a single Cloudflare Worker that serves a React single-page app, a small authenticated JSON API, and private photo bytes from R2. There is no separate backend, database, public bucket, or client-side secret.
 
 ## System overview
 
-- **Build:** Vite compiles `index.html`, `src/main.tsx` and the CSS into `dist/`. TypeScript is checked by `tsc -b` as part of `npm run build`.
-- **Hosting:** Cloudflare Workers Static Assets serves `dist/` according to `wrangler.jsonc`. The Worker has no `main` script and no routes; it only serves files, with `not_found_handling: "single-page-application"` so unknown paths fall back to `index.html`.
-- **Media:** Bundled demo WebP files ship in `dist/data/sample/`. Real photos live in an optional public R2 bucket and are fetched directly by the browser using keys stored in the memory data.
-- **Client logic:** PIN verification, JSON validation, map interaction, EXIF parsing and HEIC conversion all run in the browser.
+```
+GitHub main ──► Actions (npm ci, vite build) ──► wrangler deploy ──► one Worker
+                                                                       ├─ Static assets (dist/client)
+                                                                       ├─ /api/*      (Worker router)
+                                                                       ├─ /media/*    (session → R2)
+                                                                       └─ /data/*     (session → assets)
 
+Browser ──► /api/auth/*      PIN unlock + session cookie
+        ──► /api/memories    read/write data/memories.json in R2
+        ──► /api/photos      stream uploads to R2
+        ──► /media/<key>     authenticated photo streaming
+        ──► /admin           same SPA, admin view
 ```
-GitHub main ──► Actions (npm ci, vite build) ──► wrangler deploy ──► Worker assets (dist/)
-Browser ──► SPA ──► /data/memories.json        (same origin)
-              └───► VITE_R2_PUBLIC_URL/<key>    (public R2, optional)
-```
+
+- **Build:** `@cloudflare/vite-plugin` builds two environments. The client goes to `dist/client`; the Worker goes to `dist/worker`. The plugin also writes a deploy config that `wrangler deploy` discovers automatically.
+- **Routing:** `wrangler.jsonc` sets `run_worker_first` for `/api/*`, `/media/*` and `/data/*`. Everything else goes straight to static assets, with SPA fallback for paths such as `/admin`.
+- **Storage:** one private R2 bucket, bound as `PHOTOS`. It holds photo objects plus the memory index at `data/memories.json`.
+- **Secrets:** `APP_PIN_HASH` and `SESSION_SECRET` are Worker secrets. They are never included in the client bundle.
+- **Validation:** both client and Worker import `shared/memory.ts`, so the runtime schema is identical on both sides.
 
 ## Directory layout
 
 ```
+worker/
+  index.ts                 # Router: auth, memories, photos, media, assets
+  auth.ts                  # PIN hashing, HMAC session cookie, 401 helper
+  memories.ts              # R2 JSON read/seed/write + CRUD handlers
+  photos.ts                # Key/MIME validation, upload, media, delete
+  env.ts                   # Env bindings + development detection
+  seed-memories.json       # Seed written on first read
+shared/
+  memory.ts                # Memory types, toMemory/toPhoto, sort/parse
 src/
-  main.tsx                 # React root; imports Leaflet CSS and index.css
-  App.tsx                  # fetch + validate memories, filter/selection state
-  types.ts                 # Memory, MemoryPhoto, categories, metadata
+  main.tsx                 # React root
+  App.tsx                  # Loads memories; switches map vs /admin
+  types.ts                 # Re-exports shared types
   components/
-    PasscodeGate.tsx       # PIN entry and unlock state
-    MemoryMap.tsx          # Leaflet instance, tiles, markers, routes, timeline
-    MemoryDrawer.tsx       # selected memory detail panel
-    MemoryPhotoCard.tsx    # photo frame + EXIF metadata rows
-    PhotoImage.tsx         # <img> with HEIC fallback and loading states
-    DevMemoryDraftModal.tsx# dev-only authoring workflow
-    icons.tsx              # inline SVG icon set
+    PasscodeGate.tsx       # Server-backed PIN screen
+    AdminPage.tsx          # /admin studio: list, refresh, delete
+    MemoryComposer.tsx     # Photo drop, EXIF, map picker, publish
+    MemoryMap.tsx          # Leaflet map, markers, filters, timeline
+    MemoryDrawer.tsx       # Selected memory detail panel
+    MemoryPhotoCard.tsx    # Photo frame + metadata rows
+    PhotoImage.tsx         # <img> with HEIC fallback
+    icons.tsx              # Inline SVG icons
   lib/
-    config.ts              # env values, tile URL, photo URL resolution
-    pin.ts                 # SHA-256 verification, localStorage unlock
-    exif.ts                # exifr wrapper and fallback merge
-    heic.ts                # lazy heic2any conversion
-    categories.ts          # labels, colors, filter definitions
-    format.ts              # dates, coordinates, distances, slugs
-    clipboard.ts           # copy/download helpers
-    markerGlyph.ts         # SVG paths for Leaflet divIcon markers
-    style.ts               # CSS custom-property helpers
-  index.css                # all application styling
+    api.ts                 # Auth + memories + photo API client
+    config.ts              # Tile URLs and photo source resolution
+    pin.ts                 # 4-digit input helpers
+    exif.ts                # exifr wrapper
+    heic.ts                # Lazy heic2any conversion
+    categories.ts          # Labels, colors, filters
+    format.ts              # Dates, coordinates, slugs
+    clipboard.ts           # Copy/download helpers
+    markerGlyph.ts         # Leaflet divIcon paths
+    style.ts               # CSS variable helpers
+  index.css                # All application styling
 public/
-  data/memories.json       # the content source of truth
-  data/sample/*.webp       # bundled demo photos
+  data/sample/*.webp       # Bundled demo photos, session-gated
   favicon.svg
 .github/workflows/deploy.yml
 wrangler.jsonc
 vite.config.ts
-.env.example
+.dev.vars.example
 ```
 
-There is no router; the app is a single map view with local UI state.
+## API
+
+| Method + path | Auth | Behavior |
+| --- | --- | --- |
+| `POST /api/auth/unlock` | PIN body | Rate-limited. Verifies the PIN and sets the session cookie. |
+| `GET /api/auth/session` | none | `{ unlocked, configured }`; used on app load. |
+| `POST /api/auth/lock` | none | Clears the cookie. |
+| `GET /api/memories` | session | Returns the whole sorted memory array as JSON. |
+| `POST /api/memories` | session + same-origin | Validates one entry, replaces by `id` or appends, writes the array. |
+| `DELETE /api/memories/:id` | session + same-origin | Removes the entry; photos stay in R2. |
+| `POST /api/photos` | session + same-origin | Streams a raw image body to R2 using `X-Object-Key`. |
+| `DELETE /api/photos/:key` | session + same-origin | Deletes an R2 object. Not exposed in the admin UI. |
+| `GET /media/<key>` | session | Streams a photo from R2. |
+
+JSON responses use `Cache-Control: no-store`. Photo responses use `private, max-age=604800` and include `ETag`, `X-Content-Type-Options: nosniff`, and `Content-Disposition: inline`.
+
+## Authentication
+
+1. `POST /api/auth/unlock` accepts `{ "pin": "1234" }`. The PIN must be exactly four digits.
+2. The Worker hashes the PIN with SHA-256 and compares it to `APP_PIN_HASH` using a constant-time loop.
+3. Attempts are limited by the `AUTH_RATE_LIMITER` binding: 10 per 60 seconds per `CF-Connecting-IP`, keyed as `pin:<ip>`.
+4. On success the Worker issues:
+
+   ```text
+   fp_session=v1:<expiry-ms>.<hmac-sha256(secret, payload)>; Path=/; HttpOnly; SameSite=Strict[; Secure]
+   ```
+
+   There is deliberately no `Max-Age`, so the browser drops the cookie when it closes. The payload itself expires after 12 hours.
+5. Every protected route calls `isAuthenticated`: parse the cookie, recompute the HMAC, compare in constant time, and check the expiry timestamp.
+6. `/api/auth/lock` overwrites the cookie with `Max-Age=0`.
+
+Sessions are stateless: the Worker does not store a session list, so changing `SESSION_SECRET` invalidates every existing session. There is no per-user identity or server-side revocation beyond clearing the cookie.
+
+### Development fallbacks
+
+- If `APP_PIN_HASH` is absent **and** the request is from localhost (or `ENVIRONMENT !== "production"`), the PIN is `0000`.
+- If `SESSION_SECRET` is absent in that same case, a fixed local-only key is used.
+- In production without `APP_PIN_HASH`, unlock returns `503` and the site stays locked. Without `SESSION_SECRET`, no session can be created.
+- `Origin` is checked on unlock and on every mutating route; a mismatched origin gets `403`.
 
 ## Data and media flow
 
-1. `PasscodeGate` wraps `FootprintsApp`, so the data fetch only starts after the PIN is accepted (or an unlock is restored).
-2. `App` fetches `/data/memories.json` with `cache: 'no-cache'` and `Accept: application/json`.
-3. `toMemory` / `toPhoto` validate the payload at runtime: `id`, `title`, `date`, `category` and `coords` are required; invalid entries and photos without `src` are dropped; a `polyline` needs at least two valid points. Entries are sorted chronologically by `date`.
-4. `App` derives category counts, the visible set for the active filter, the year range, and the selected memory. Selecting a memory opens `MemoryDrawer`; `MemoryMap` flies the camera to the pin with an offset so the marker stays visible beside the drawer.
-5. `MemoryMap` creates the Leaflet map once and then updates imperative layers from React effects. Markers are `L.divIcon` elements, trip routes are two stacked polylines, and the timeline is a scrollable strip. Arrow keys move between memories and Escape closes the drawer.
-6. Photos are resolved by `resolvePhotoSrc`:
-   - `http(s):`, `data:` and `blob:` URLs are used unchanged.
-   - Paths beginning with `/` stay on the app origin (used by `public/data/sample/`).
-   - Other paths are treated as R2 keys and joined to `VITE_R2_PUBLIC_URL`; with no base URL they resolve against the app origin.
-7. `MemoryPhotoCard` asks `exifr` for metadata from the resolved image and merges it with the JSON values, preferring embedded EXIF. `PhotoImage` renders the result, so each card shows capture time, camera and photo GPS when available.
+1. `PasscodeGate` calls `GET /api/auth/session`. The map or admin UI does not mount until `unlocked` is true.
+2. `App` calls `GET /api/memories` and parses the payload with `parseMemories` from `shared/memory.ts`. Invalid entries are dropped and the list is sorted by date.
+3. `resolvePhotoSrc` maps keys to URLs:
+   - `http(s):`, `data:` and `blob:` are unchanged.
+   - Leading-slash paths stay on the origin (`/data/sample/*.webp`).
+   - Any other string becomes `/media/<key>`.
+4. `/media/<key>` requires a session and streams the R2 object. The same route is used by `<img>` rendering, EXIF reads, and HEIC conversion, so no cross-origin CORS rule is needed.
+5. `/api/memories` is read directly from R2 on each request. On first read, if `data/memories.json` is missing, the Worker writes the bundled `worker/seed-memories.json` and returns it.
+6. Saving reads the current array, replaces or appends the entry by `id`, sorts, and writes the full JSON object. This is a simple read-modify-write: two simultaneous saves are last-write-wins.
+7. Admin deletes remove the JSON entry only. R2 photo objects are left behind intentionally.
+
+### Upload pipeline
+
+1. The client reads EXIF locally, builds a key `photos/YYYY/MM/DD/<memory-slug>/<file-slug>-<random>.<ext>`, and sends the raw file to `POST /api/photos`.
+2. Required headers: `X-Object-Key`, `Content-Type`, and a `Content-Length`. The Worker rejects:
+   - keys that do not match the expected shape (`400`),
+   - missing length (`411`),
+   - bodies over 25 MB (`413`),
+   - MIME types that do not match the key extension (`415`).
+3. The Worker passes `request.body` straight to `env.PHOTOS.put` — it never buffers the image in memory.
+4. After all photos upload, `POST /api/memories` saves the entry containing relative R2 keys.
+
+The admin UI uploads HEIC/HEIF files as-is. `PhotoImage` detects them and converts to JPEG in the browser when native rendering fails; the original file stays in R2 for later re-download.
 
 ## EXIF and HEIC pipeline
 
-- `lib/exif.ts` parses only TIFF/EXIF/GPS tags. It derives `takenAt` from `DateTimeOriginal`, then `CreateDate`, `ModifyDate` and `DateTimeDigitized`; normalizes `Make` + `Model` into one camera string; and validates latitude/longitude bounds. Parse failures are non-fatal and fall back to the JSON fields.
-- The same parser runs on `File` objects in the dev authoring modal, entirely on-device.
-- `lib/heic.ts` detects `.heic` / `.heif` by extension or MIME type. `PhotoImage` first tries native rendering; if the image errors, or has not loaded after 3 seconds, it dynamically imports `heic2any`, fetches the bytes, converts to JPEG (quality 0.86), and swaps in an object URL. The URL is revoked on unmount. The dynamic import keeps the large decoder out of the initial path; `vite.config.ts` raises the chunk warning limit to 1500 kB for that WASM-bearing chunk.
-- Remote EXIF reads and HEIC conversion both fetch image bytes, so cross-origin R2 photos need CORS `GET` from the app origin. Plain `<img>` rendering does not.
+- `lib/exif.ts` parses TIFF/EXIF/GPS with `exifr`, deriving `takenAt` from `DateTimeOriginal`, `CreateDate`, `ModifyDate`, or `DateTimeDigitized`; normalizing `Make` + `Model`; and validating coordinate bounds.
+- The composer runs the parser on local `File` objects before upload, entirely on-device.
+- `lib/heic.ts` detects `.heic` / `.heif` by extension or MIME type. `PhotoImage` first tries native rendering; on error or after a 3-second timeout it dynamically imports `heic2any`, fetches same-origin `/media` bytes, converts to JPEG, and swaps in an object URL. The URL is revoked on unmount.
+- The dynamic import keeps the large decoder out of the initial chunk; `vite.config.ts` raises the chunk warning limit to 1500 kB.
 
-## PIN gate
+## Client structure
 
-- `lib/pin.ts` accepts exactly four digits, hashes the input with Web Crypto SHA-256, and compares the hex digest against `VITE_APP_PIN_HASH` with a length-stable byte loop.
-- A successful unlock writes a signature (`dev|prod:<hash>`) to `localStorage` under `footprints.unlocked.v1`. Changing the configured hash or switching between dev and production invalidates stored unlocks.
-- With no hash configured, development accepts `0000`; a production build accepts nothing and shows a configuration error, effectively locking the site.
-- The gate only controls the React UI. The hash is in the bundle, the check has no rate limit, and 4 digits is a 10,000-value space, so it is casual privacy rather than access control.
+There is no router. `App` checks `window.location.pathname` once: paths ending in `/admin` render `AdminPage`, everything else renders the map. `wrangler.jsonc`'s SPA fallback serves `index.html` for `/admin`.
+
+`lib/api.ts` centralizes fetches:
+
+- `credentials: 'same-origin'`, `cache: 'no-store'`,
+- dispatches a `footprints:unauthorized` event on any `401`, which `PasscodeGate` listens for and uses to re-lock the UI,
+- surfaces the Worker's `{ error }` message through `ApiError`.
 
 ## Security and privacy model
 
-- No credentials are shipped: the Worker needs no secret, and the browser receives only the PIN hash and the public R2 base URL. There is no upload token.
-- The PIN gate does not protect the data. `public/data/memories.json`, the bundled sample photos, and any R2 objects are public URLs and can be fetched without unlocking the UI. The gate only keeps a casual visitor from browsing the map.
-- Actual privacy would require a server-side gate, non-public storage, or client-side encryption of the content; none of those are implemented.
-- Dev authoring UI and its data paths are gated behind `import.meta.env.DEV`, so production users see no file inputs, draft JSON, or R2 key helpers.
+- **Private by default:** the R2 bucket is never exposed through a public domain or `r2.dev` URL. Photos and memories are only reachable through the Worker.
+- **Server-side auth:** the PIN hash and session secret live in Worker secrets, not the bundle. The client only holds an opaque signed cookie.
+- **Rate limiting:** 10 unlock attempts per minute per IP. A 4-digit PIN is still only 10,000 values, so this slows guessing rather than preventing it.
+- **CSRF:** cookies are `SameSite=Strict`, and mutating routes also require the request `Origin` to equal the Worker origin.
+- **Session lifetime:** no `Max-Age`, 12-hour signed expiry, cleared by the Lock button.
+- **Upload safety:** key shape, extension/MIME pairing, and size are validated; uploads are stored as opaque objects and served with `nosniff`.
+- **Shared access:** anyone with the PIN has full read/write access. There are no roles, per-person accounts, or audit logs.
+- **No encryption:** content is protected by Cloudflare access control and the session gate, not end-to-end encryption.
+- **Static assets:** everything under `dist/client` other than `/data/*` is public. The memory JSON and uploaded photos are not in `dist/client`.
 
-## Dev authoring tools
+## Configuration
 
-`DevMemoryDraftModal` is rendered only when `import.meta.env.DEV` is true, and the header button is hidden in production builds. It accepts up to 12 HEIC/HEIF/JPEG/WebP files, previews HEIC through `heic2any`, reads EXIF on-device, and builds an object key of the form `photos/YYYY/MM/DD/<title-slug>/<file-slug>.<ext>`. For trips with multiple GPS-tagged photos it can also derive a polyline in upload order. The generated JSON can be copied or downloaded; nothing is uploaded, and the panel only prints a Wrangler command example.
+| Name | Where | Notes |
+| --- | --- | --- |
+| `APP_PIN_HASH` | Worker secret / `.dev.vars` | Lowercase hex SHA-256 of the PIN. Blank on localhost means `0000`; blank in production locks the site. |
+| `SESSION_SECRET` | Worker secret / `.dev.vars` | HMAC key for session cookies. Rotating it invalidates all sessions. |
+| `ENVIRONMENT` | `wrangler.jsonc` var | `production`. Localhost is treated as development regardless. |
+| `PHOTOS` | `wrangler.jsonc` R2 binding | Bucket name `footprints-photos` by default. |
+| `AUTH_RATE_LIMITER` | `wrangler.jsonc` rate limit binding | `namespace_id: "4201"`, 10 requests per 60 seconds. |
+| `CLOUDFLARE_API_TOKEN` | GitHub secret | Deploy workflow. |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub secret | Deploy workflow. |
+
+Local values go in `.dev.vars` (git-ignored); `.dev.vars.example` is the template.
+
+## Build and deployment
+
+`npm run build` runs `tsc -b`, which checks three TypeScript projects:
+
+- `tsconfig.app.json` — `src` + `shared`
+- `tsconfig.node.json` — Vite config
+- `tsconfig.worker.json` — `worker` + `shared`, with `@cloudflare/workers-types`
+
+Vite then builds the Worker environment and the client environment. `wrangler.jsonc` contains the Worker `main`, R2/rate-limit bindings, asset binding, SPA fallback, and the `run_worker_first` routes. `npx wrangler deploy` deploys the generated `dist/worker` output and the `dist/client` assets together.
+
+The GitHub workflow builds once and deploys with `cloudflare/wrangler-action`, passing `APP_PIN_HASH` and `SESSION_SECRET` as Worker secrets. The R2 bucket is created once with `wrangler r2 bucket create footprints-photos`.
 
 ## External services
 
 | Service | Use |
 | --- | --- |
-| OpenStreetMap tile servers (`{s}.tile.openstreetmap.org`) | Map tiles and attribution. No API key. |
-| Google Fonts | Fraunces and Inter, loaded from `index.html`. |
-| Google Maps | "Open in Maps" links for memory and photo coordinates (outbound only). |
-| Cloudflare Workers Static Assets | Serves the built SPA and assets. |
-| Cloudflare R2 | Optional public object storage for photos. |
-| GitHub Actions | Builds and deploys on push to `main`. |
+| Cloudflare Workers | Serves the SPA, API, and private media route. |
+| Cloudflare R2 | Private storage for photos and `data/memories.json`. |
+| OpenStreetMap tiles | Map tiles and attribution. No API key. |
+| Google Fonts | Fraunces and Inter. |
+| Google Maps | Outbound "Open in Maps" links. |
+| GitHub Actions | Build and deploy on push to `main`. |
 
-Leaflet itself is bundled from npm, not loaded from a CDN. There is no analytics or telemetry.
-
-## Build and deployment
-
-`npm run build` runs `tsc -b` and then `vite build`. Vite inlines `VITE_R2_PUBLIC_URL` and `VITE_APP_PIN_HASH` into the bundle at build time, so a new value requires a new build. `npm run preview` serves the result locally.
-
-`.github/workflows/deploy.yml` runs on pushes to `main` and on `workflow_dispatch`:
-
-1. `actions/checkout` and `actions/setup-node` (Node 26, npm cache).
-2. `npm ci`.
-3. `npm run build` with `VITE_R2_PUBLIC_URL` and `VITE_APP_PIN_HASH` from repository variables, falling back to repository secrets.
-4. `cloudflare/wrangler-action` running `wrangler deploy`, authenticated with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets.
-
-A manual deploy is `npm run build && npx wrangler deploy`. The Worker uploads only `dist/`; it never handles photo uploads or reads the R2 bucket.
-
-## Configuration
-
-| Variable | Where | Notes |
-| --- | --- | --- |
-| `VITE_R2_PUBLIC_URL` | Local `.env.local`, CI variables | Public R2 base URL without a trailing slash; relative photo keys are appended to it. |
-| `VITE_APP_PIN_HASH` | Local `.env.local`, CI variables | Lowercased hex SHA-256 of the 4-digit PIN. Empty means dev fallback `0000`, but locks out production builds. |
-| `CLOUDFLARE_API_TOKEN` | GitHub secret | Used by the deploy workflow. |
-| `CLOUDFLARE_ACCOUNT_ID` | GitHub secret | Used by the deploy workflow. |
-
-`.env.example` documents the two Vite variables; `.env.local` is git-ignored.
+Leaflet is bundled from npm. There is no analytics or telemetry.

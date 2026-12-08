@@ -1,7 +1,7 @@
 import * as L from 'leaflet'
 import { useCallback, useEffect, useRef } from 'react'
 import { categoryMeta, FILTERS } from '../lib/categories'
-import { IS_DEV, MAP_ATTRIBUTION, MAP_TILE_URL } from '../lib/config'
+import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../lib/config'
 import {
   formatMemoryDate,
   formatMonth,
@@ -27,7 +27,6 @@ interface MemoryMapProps {
   onNext: () => void
   hasPrev: boolean
   hasNext: boolean
-  onOpenDev?: () => void
 }
 
 function escapeHtml(value: string): string {
@@ -47,7 +46,6 @@ function boundsFor(memories: Memory[]): L.LatLngBounds {
   const bounds = L.latLngBounds([])
   for (const memory of memories) {
     bounds.extend(memory.coords)
-    memory.polyline?.forEach((point) => bounds.extend(point))
   }
   return bounds
 }
@@ -115,11 +113,9 @@ export function MemoryMap({
   onNext,
   hasPrev,
   hasNext,
-  onOpenDev,
 }: MemoryMapProps) {
   const mapElement = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
-  const routeLayer = useRef<L.LayerGroup | null>(null)
   const markerLayer = useRef<L.LayerGroup | null>(null)
   const timelineTrack = useRef<HTMLDivElement>(null)
   const previousFilter = useRef(filter)
@@ -159,7 +155,6 @@ export function MemoryMap({
       .attribution({ position: 'topright', prefix: false })
       .addTo(instance)
 
-    routeLayer.current = L.layerGroup().addTo(instance)
     markerLayer.current = L.layerGroup().addTo(instance)
     map.current = instance
     instance.setView([26, 8], 2)
@@ -176,7 +171,6 @@ export function MemoryMap({
       instance.off('click', clickHandler)
       instance.remove()
       map.current = null
-      routeLayer.current = null
       markerLayer.current = null
     }
   }, [])
@@ -187,54 +181,15 @@ export function MemoryMap({
     fitMemories(instance, memories, drawerOpen, animate)
   }, [memories, drawerOpen])
 
-  // Routes + pins for the currently filtered set.
+  // Pins for the currently filtered set.
   useEffect(() => {
-    const routes = routeLayer.current
     const pins = markerLayer.current
-    if (!routes || !pins) return
+    if (!pins) return
 
-    routes.clearLayers()
     pins.clearLayers()
 
     for (const memory of memories) {
       const meta = categoryMeta(memory.category)
-
-      if (memory.polyline && memory.polyline.length > 1) {
-        const points = memory.polyline.map(([lat, lng]) => L.latLng(lat, lng))
-
-        L.polyline(points, {
-          color: '#fffdf8',
-          weight: 8,
-          opacity: 0.85,
-          lineCap: 'round',
-          lineJoin: 'round',
-          interactive: false,
-        }).addTo(routes)
-
-        const routeLine = L.polyline(points, {
-          color: meta.color,
-          weight: 3.5,
-          opacity: 0.92,
-          lineCap: 'round',
-          lineJoin: 'round',
-          dashArray: '1 8',
-        }).addTo(routes)
-
-        routeLine.on('click', () => callbacks.current.onSelect(memory.id))
-
-        points.forEach((point, index) => {
-          if (index === 0 || index === points.length - 1) return
-          L.circleMarker(point, {
-            radius: 3,
-            color: '#fffdf8',
-            weight: 2,
-            fillColor: meta.color,
-            fillOpacity: 1,
-            interactive: false,
-          }).addTo(routes)
-        })
-      }
-
       const selected = selectedMemory?.id === memory.id
       const icon = L.divIcon({
         className: `memory-marker memory-marker--${memory.category}${selected ? ' is-selected' : ''}`,
@@ -371,25 +326,19 @@ export function MemoryMap({
         </div>
 
         <div className="map-header__actions">
-          {IS_DEV && onOpenDev ? (
-            <button
-              className="dev-button"
-              type="button"
-              onClick={onOpenDev}
-              aria-label="Author Memory JSON (Dev)"
-            >
-              <Icon name="sparkles" size={15} />
-              <span className="dev-button__long" aria-hidden="true">
-                Author Memory JSON
-              </span>
-              <span className="dev-button__short" aria-hidden="true">
-                Author JSON
-              </span>
-              <span className="dev-button__tag" aria-hidden="true">
-                Dev
-              </span>
-            </button>
-          ) : null}
+          <a
+            className="dev-button"
+            href="/admin"
+            aria-label="Open the admin studio"
+          >
+            <Icon name="sparkles" size={15} />
+            <span className="dev-button__long" aria-hidden="true">
+              Admin studio
+            </span>
+            <span className="dev-button__short" aria-hidden="true">
+              Studio
+            </span>
+          </a>
         </div>
       </header>
 

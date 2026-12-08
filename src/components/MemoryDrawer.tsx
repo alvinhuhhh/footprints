@@ -1,5 +1,5 @@
 import { categoryMeta } from '../lib/categories'
-import { formatCoord, formatDistance, formatMemoryDate, polylineDistanceKm } from '../lib/format'
+import { formatCoord, formatMemoryDate } from '../lib/format'
 import type { Memory } from '../types'
 import { MemoryPhotoCard } from './MemoryPhotoCard'
 import { categoryStyle } from '../lib/style'
@@ -28,9 +28,6 @@ export function MemoryDrawer({
 }: MemoryDrawerProps) {
   const meta = categoryMeta(memory.category)
   const photos = memory.photos ?? []
-  const route = memory.polyline
-  const hasRoute = Array.isArray(route) && route.length > 1
-  const distance = hasRoute ? polylineDistanceKm(route) : 0
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${memory.coords[0]},${memory.coords[1]}`
 
   return (
@@ -68,12 +65,6 @@ export function MemoryDrawer({
             <Icon name="calendar" size={14} />
             {formatMemoryDate(memory.date)}
           </span>
-          {hasRoute ? (
-            <span>
-              <Icon name="route" size={14} />
-              {formatDistance(distance)}
-            </span>
-          ) : null}
           {photos.length ? (
             <span>
               <Icon name="image" size={14} />
@@ -96,20 +87,6 @@ export function MemoryDrawer({
         </div>
 
         {memory.story ? <p className="drawer__story">{memory.story}</p> : null}
-
-        {hasRoute ? (
-          <div className="route-banner">
-            <span className="route-banner__icon" aria-hidden="true">
-              <Icon name="route" size={19} />
-            </span>
-            <div>
-              <strong>
-                {route.length} stops · {formatDistance(distance)}
-              </strong>
-              <small>The route we traced, drawn on the map.</small>
-            </div>
-          </div>
-        ) : null}
 
         <section className="drawer__photos" aria-labelledby="drawer-photos-title">
           <div className="section-heading">

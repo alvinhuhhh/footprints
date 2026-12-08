@@ -1,75 +1,76 @@
 # Footprints
 
-A mobile-first, private anniversary memory map. Dates, trips and someday-list places are pinned on a full-screen Leaflet map, each with a story, photos and the EXIF details behind them.
+A private, mobile-first anniversary memory map. Dates, trips and someday-list places are pinned on a full-screen Leaflet map, each with a story, photos and the EXIF details behind them.
 
-Footprints builds to **100% static assets** and deploys as a Cloudflare Worker asset bundle. There is no API and no server-side secret. Real photos are served from public Cloudflare R2 object storage; the browser never receives an upload credential.
+Footprints is a **single full-stack Cloudflare Worker**: it serves the React app, stores memories and photos in a private R2 bucket, and streams every photo through an authenticated Worker route.
 
 ## What's inside
 
-- **4-digit PIN gate** — SHA-256 comparison against `VITE_APP_PIN_HASH`, 4-digit enforcement, remembered unlock in `localStorage`, and a local-dev fallback PIN of `0000`.
-- **Full-screen Leaflet map** — category markers, dashed trip routes, category filters, smooth `flyTo` camera moves, and a chronological timeline.
-- **Memory drawer** — responsive bottom sheet on mobile and side drawer on desktop, with stories, route distance, coordinates and a photo stack.
-- **EXIF-aware photo cards** — `exifr` reads `DateTimeOriginal`, GPS and camera `Make` / `Model`; JSON values are used as a fallback.
-- **HEIC support** — browsers that cannot render `.heic` / `.heif` in an `<img>` fall back to `heic2any` automatically. Photos use `image-orientation: from-image`.
-- **Dev-only authoring tool** — drag iPhone HEIC/JPG/WebP files, extract EXIF on-device, refine the pin on a mini map, and copy/download a ready-to-paste `memories.json` entry plus the R2 object keys.
-- **Static Cloudflare Worker deployment** — `wrangler.jsonc` serves only `./dist` with SPA fallback.
+- **Server-side 4-digit PIN gate** — the PIN hash never ships to the browser. A successful unlock sets an HMAC-signed, `HttpOnly`, `SameSite=Strict` session cookie with no `Max-Age`, so closing the browser asks for the PIN again. Login attempts are rate-limited.
+- **Private R2 storage** — memories live at the R2 key `data/memories.json`; photos live under `photos/YYYY/MM/DD/<slug>/…`. The bucket needs no public URL or CORS rules.
+- **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
+- **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Uploads stream straight to R2; the memory is written to the shared JSON file.
+- **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a chronological timeline.
+- **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback.
+- **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic2any` automatically.
 
 ## Tech stack
 
-React 19 · TypeScript · Vite · Leaflet · exifr · heic2any · Cloudflare Workers Static Assets · Cloudflare R2 · GitHub Actions
+React 19 · TypeScript · Vite 8 · Cloudflare Vite plugin · Cloudflare Workers · Cloudflare R2 · Leaflet · exifr · heic2any · GitHub Actions
 
 ## Local development
 
 ```bash
 npm ci
-cp .env.example .env.local
+cp .dev.vars.example .dev.vars
 npm run dev
 ```
 
-Open the printed local URL. In development, if `VITE_APP_PIN_HASH` is empty, the PIN is **`0000`**.
+Open the printed URL. `npm run dev` runs the real Worker through the Cloudflare Vite plugin, with a local R2 bucket emulated by Wrangler/Miniflare. On localhost, an empty `APP_PIN_HASH` means the PIN is **`0000`**.
 
-### Environment variables
+On the first read the Worker seeds `data/memories.json` from [`worker/seed-memories.json`](worker/seed-memories.json), so the demo map works with no setup.
 
-| Variable | Purpose |
-| --- | --- |
-| `VITE_R2_PUBLIC_URL` | Public base URL of the R2 bucket (custom domain or `r2.dev`). No trailing slash; a trailing slash is stripped at runtime. |
-| `VITE_APP_PIN_HASH` | Hex SHA-256 of the 4-digit PIN. Leave empty locally for the `0000` fallback. |
+### Worker configuration
 
-Generate a PIN hash:
+| Name | Where | Purpose |
+| --- | --- | --- |
+| `APP_PIN_HASH` | Worker secret | Lowercase hex SHA-256 of the 4-digit PIN. Required in production; blank on localhost falls back to `0000`. |
+| `SESSION_SECRET` | Worker secret | HMAC key used to sign session cookies. Required in production; a throwaway key is used on localhost. |
+| `ENVIRONMENT` | `wrangler.jsonc` var | `production`. Localhost is treated as development regardless. |
+| `PHOTOS` | R2 binding | Bucket that holds both photos and `data/memories.json`. |
+
+Do not commit real secrets. `.dev.vars` is git-ignored; `.dev.vars.example` documents the local shape.
 
 ```bash
+# Generate a PIN hash
 node -e "console.log(require('crypto').createHash('sha256').update('1234').digest('hex'))"
+
+# Generate a session secret
+openssl rand -hex 32
 ```
 
-Vite inlines these values at build time, so changing either variable requires a rebuild.
+## Using the admin studio
 
-> **Production caveat:** an empty `VITE_APP_PIN_HASH` in a production build locks everyone out. Without a hash, `verifyPin` only accepts the dev fallback when `import.meta.env.DEV` is true; production rejects every PIN. Set the hash before deploying.
+1. Open `/admin` and enter the PIN.
+2. Click **New memory**.
+3. Drop up to 12 HEIC/HEIF/JPG/WebP files (25 MB each). EXIF date, GPS and camera model are read locally.
+4. Fill in the title, date and story. Pick coordinates from a photo's GPS chip, type them, or click the mini map.
+5. Click **Upload & save**. Photos stream privately to R2, then the entry is written to `data/memories.json`.
 
-## Privacy
+Both partners share the same PIN and the same content. **Lock** clears the cookie and returns to the map. **Refresh** re-reads R2. Deleting a memory removes the entry; its uploaded photo objects stay in the bucket.
 
-The PIN is casual privacy for a shared personal link, not cryptographic access control:
+### Editing the JSON directly
 
-- The hash and the entire app bundle are public, and the PIN is only 4 digits (10,000 combinations), checked client-side with no rate limiting.
-- Anything in `public/` — including `memories.json` (titles, dates, coordinates, stories) and the sample photos — is publicly fetchable by URL whether or not the UI is unlocked.
-- When R2 is used, photos are served from a public bucket. The PIN gate does not protect the objects themselves.
-- There is no encryption and no server-side authorization. Treat the deployed site as unlisted, not secret.
+The admin page is the normal path, but the R2 object is plain JSON. You can download, edit, and re-upload it with Wrangler:
 
-## Adding memories and photos
+```bash
+npx wrangler r2 object get footprints-photos/data/memories.json --file=memories.json
+# edit memories.json, then:
+npx wrangler r2 object put footprints-photos/data/memories.json \
+  --file=memories.json --content-type="application/json"
+```
 
-1. **Extract the metadata.** Run `npm run dev` and click **Author Memory JSON (Dev)** in the map header. Drop the photos; `exifr` reads capture time, GPS and camera information entirely on-device. HEIC previews are converted with `heic2any` when the browser cannot render them natively.
-2. **Pick the memory pin.** Use a photo's GPS chip, type coordinates, or click the mini map. For a trip, attach at least two GPS-tagged photos to build a route polyline from their upload order.
-3. **Upload the photos to R2**, preserving the generated object key (for example `photos/2022/07/09/santorini/caldera.webp`). Use the R2 dashboard or Wrangler:
-
-   ```bash
-   npx wrangler r2 object put <BUCKET>/photos/2022/07/09/santorini/caldera.webp \
-     --file="./caldera.webp" \
-     --content-type="image/webp"
-   ```
-
-4. **Paste the generated entry** into [`public/data/memories.json`](public/data/memories.json). The file is served at `/data/memories.json`.
-5. **Commit and deploy.** `git push` to `main` rebuilds the Worker; photos are independent of the Worker deploy and can be uploaded before or after.
-
-If you skip the dev tool, iPhone HEIF files can be used as-is (the browser converts them), but exporting WebP or JPEG is smaller and avoids depending on R2 CORS for conversion. `.webp`, `.jpg` / `.jpeg`, `.heic` / `.heif` are supported.
+The running Worker reads the object on every `GET /api/memories`; there is no cache to bust.
 
 ### Memory schema
 
@@ -82,13 +83,9 @@ If you skip the dev tool, iPhone HEIF files can be used as-is (the browser conve
     "category": "trip",              // "date" | "trip" | "wishlist"
     "coords": [36.3932, 25.4615],    // [lat, lng]
     "story": "No itinerary, one ferry ticket…",
-    "polyline": [                    // optional trip route, at least 2 points
-      [37.9838, 23.7275],
-      [36.3932, 25.4615]
-    ],
     "photos": [
       {
-        "src": "photos/2022/07/09/santorini/caldera.webp", // relative to VITE_R2_PUBLIC_URL
+        "src": "photos/2022/07/09/santorini/caldera.webp",
         "caption": "White walls, blue water, zero plans.",
         "takenAt": "2022-07-09T11:06:00.000Z",
         "gps": [36.4618, 25.3762],
@@ -99,96 +96,109 @@ If you skip the dev tool, iPhone HEIF files can be used as-is (the browser conve
 ]
 ```
 
-`id`, `title`, `date`, `category` and `coords` are required; entries missing them are dropped at load. Photos without a `src` are dropped, and a polyline needs at least two valid points. Entries are sorted chronologically by `date`.
+`id`, `title`, `date`, `category` and `coords` are required; invalid entries are dropped on read. Photos without a `src` are dropped. Entries are sorted chronologically by `date`.
 
 ### Photo paths
 
 - `https://…`, `data:` and `blob:` sources are used as-is.
-- `/local/path.webp` (leading slash) stays on the app origin — this is how the bundled demo photos in `public/data/sample/` are served.
-- Everything else is treated as an **R2 object key** and joined to `VITE_R2_PUBLIC_URL`. For example, `photos/2022/07/09/caldera.webp` becomes `https://pub-….r2.dev/photos/2022/07/09/caldera.webp`. With no base URL configured, relative keys resolve against the app origin.
+- Paths starting with `/` stay on this origin (used by the bundled `/data/sample/*.webp` demo photos).
+- Anything else is an **R2 object key** and is served privately at `/media/<key>`. For example, `photos/2022/07/09/caldera.webp` becomes `/media/photos/2022/07/09/caldera.webp`.
 
-### R2 setup
-
-1. Create a bucket for photos and connect a public custom domain or enable the public `r2.dev` URL.
-2. Allow `GET` from the app origin. Ordinary `<img>` rendering does not need CORS, but client-side EXIF reads and in-browser HEIC conversion fetch the object bytes, so both need an R2 CORS rule for your deployed origin.
-3. Upload objects and use their keys in `memories.json`. No Worker endpoint or upload token is required.
-
-## Dev-only JSON author helper
-
-Run `npm run dev` and click **Author Memory JSON (Dev)** in the map header:
-
-1. Drop local `.heic`, `.heif`, `.jpg`, `.jpeg` or `.webp` files (up to 12).
-2. `exifr` extracts capture time, GPS and camera information entirely on-device.
-3. HEIC previews use `heic2any` when the browser cannot render them natively.
-4. Pick or refine the memory pin on the mini map, or click a photo's GPS chip.
-5. Copy/download the generated `memories.json` entry. Each photo's future R2 key is shown with copy buttons and a Wrangler command example.
-
-The button and modal are gated behind `import.meta.env.DEV`. Production builds have no authoring UI. The tool uploads nothing; your photos stay in the browser.
+Uploaded keys match `photos/YYYY/MM/DD/<memory-slug>/<file-slug>-<random>.<ext>`; the Worker validates that shape and the image MIME type.
 
 ## Deployment
 
-Pushes to `main` trigger [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which can also be run manually via `workflow_dispatch`. The workflow:
+Pushes to `main` trigger [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which can also be run manually:
 
-1. Checks out the repo and installs with `npm ci`.
-2. Runs `npm run build` with `VITE_R2_PUBLIC_URL` and `VITE_APP_PIN_HASH` injected, so the values are baked into the bundle.
-3. Runs `wrangler deploy` via `cloudflare/wrangler-action`.
+1. `npm ci` and `npm run build` (client + Worker).
+2. `wrangler deploy` through `cloudflare/wrangler-action`, with `APP_PIN_HASH` and `SESSION_SECRET` uploaded as Worker secrets.
 
-`wrangler.jsonc` serves only the build output:
+One-time setup:
 
-```jsonc
-{
-  "name": "footprints",
-  "compatibility_date": "2026-12-01",
-  "assets": {
-    "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
-}
-```
+1. Create the private bucket (or change the name in `wrangler.jsonc`):
 
-In GitHub, add:
+   ```bash
+   npx wrangler r2 bucket create footprints-photos
+   ```
 
-- `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository secrets.
-- `VITE_R2_PUBLIC_URL` and `VITE_APP_PIN_HASH` as repository **variables** (secrets also work as a fallback).
+2. Add these GitHub repository secrets:
+
+   | Secret | Value |
+   | --- | --- |
+   | `CLOUDFLARE_API_TOKEN` | Token with Workers Scripts and R2 edit permissions. |
+   | `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID. |
+   | `APP_PIN_HASH` | SHA-256 hex of the shared PIN. |
+   | `SESSION_SECRET` | Long random string. |
+
+3. Push to `main`.
 
 Manual deploy:
 
 ```bash
-npm run build
-npx wrangler deploy
+npm run deploy   # build, then wrangler deploy
 ```
+
+To set or rotate secrets directly:
+
+```bash
+npx wrangler secret put APP_PIN_HASH
+npx wrangler secret put SESSION_SECRET
+```
+
+`npm run build` uses the Cloudflare Vite plugin to build the client into `dist/client` and the Worker into `dist/worker`, including a generated deploy config. `wrangler deploy` picks that config up automatically.
+
+## Privacy and security
+
+This is meaningfully more private than the earlier static build, but it is still casual privacy for two people:
+
+- R2 is private. Memories and photos are only reachable through the Worker after a valid session cookie, so there are no public object URLs.
+- The PIN is checked server-side against `APP_PIN_HASH`; only the hash lives in the Worker secret store, never in the client bundle.
+- A 4-digit PIN is still a 10,000-value space. Unlock attempts are rate-limited to 10 per minute per IP, and the session cookie lasts at most 12 hours (and disappears when the browser closes).
+- Everyone with the PIN can read and edit everything. There are no per-person accounts or audit trail.
+- Content is not encrypted at rest beyond Cloudflare's storage. A Cloudflare account compromise exposes the bucket.
+- Session cookies are HMAC-signed, `HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS. Mutating routes also check the request `Origin`.
 
 ## Commands
 
 ```bash
 npm ci            # install from package-lock.json
-npm run dev       # Vite dev server with the dev author tool
-npm run typecheck # tsc --noEmit
+npm run dev       # full-stack Vite + Worker dev server
+npm run typecheck # tsc -b (client + Worker projects)
 npm run build     # tsc -b && vite build
 npm run lint      # oxlint
-npm run preview   # preview the production build
+npm run preview   # preview the built Worker locally
+npm run deploy    # build, then wrangler deploy
 ```
 
 ## Project layout
 
 ```
-public/
-  data/memories.json      # memory entries (edit this)
-  data/sample/            # bundled demo WebP photos
+worker/
+  index.ts              # Worker router: API, private media, assets
+  auth.ts               # PIN verification, signed session cookie
+  memories.ts           # read/write data/memories.json in R2
+  photos.ts             # validate/stream uploads and private /media
+  env.ts                # bindings and environment helpers
+  seed-memories.json    # first-run seed data
+shared/
+  memory.ts             # shared types + runtime validation
 src/
-  App.tsx                 # load/validate data, filter and selection state
+  App.tsx               # map shell, /admin switch, data loading
   components/
-    PasscodeGate.tsx      # 4-digit PIN screen
-    MemoryMap.tsx         # Leaflet map, markers, routes, filters, timeline
-    MemoryDrawer.tsx      # bottom sheet / side drawer
-    MemoryPhotoCard.tsx   # photo + EXIF details
-    PhotoImage.tsx        # HEIC-aware image renderer
-    DevMemoryDraftModal.tsx
+    PasscodeGate.tsx    # PIN screen backed by the Worker session
+    AdminPage.tsx       # /admin studio and memory list
+    MemoryComposer.tsx  # photo drop, EXIF, map picker, publish
+    MemoryMap.tsx       # Leaflet map, markers, filters, timeline
+    MemoryDrawer.tsx    # bottom sheet / side drawer
+    MemoryPhotoCard.tsx # photo + EXIF details
+    PhotoImage.tsx      # HEIC-aware image renderer
     icons.tsx
-  lib/                    # config, PIN, EXIF, HEIC, formatting, categories
-  types.ts
+  lib/                  # API client, config, EXIF, HEIC, formatting
+public/
+  data/sample/*.webp    # bundled demo photos (session-gated)
+  favicon.svg
 .github/workflows/deploy.yml
 wrangler.jsonc
 vite.config.ts
-.env.example
+.dev.vars.example
 ```

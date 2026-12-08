@@ -25,11 +25,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Build static bundle with Vite env vars
-        env:
-          # Repository variables are preferred; secrets work as a fallback.
-          VITE_R2_PUBLIC_URL: ${{ vars.VITE_R2_PUBLIC_URL || secrets.VITE_R2_PUBLIC_URL }}
-          VITE_APP_PIN_HASH: ${{ vars.VITE_APP_PIN_HASH || secrets.VITE_APP_PIN_HASH }}
+      - name: Build client + Worker
         run: npm run build
 
       - name: Deploy Worker to Cloudflare
@@ -38,3 +34,11 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
+          # Names only; values are read from the step environment below and
+          # uploaded as Worker secrets.
+          secrets: |
+            APP_PIN_HASH
+            SESSION_SECRET
+        env:
+          APP_PIN_HASH: ${{ secrets.APP_PIN_HASH }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}

@@ -2,8 +2,9 @@ import * as L from 'leaflet'
 import { useEffect, useRef, useState } from 'react'
 import { copyText, downloadText } from '../lib/clipboard'
 import { CATEGORY_META, CATEGORY_ORDER } from '../lib/categories'
-import { MAP_ATTRIBUTION, MAP_TILE_URL, R2_PUBLIC_URL } from '../lib/config'
+import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../lib/config'
 import { readPhotoMetadata } from '../lib/exif'
+import { uploadPhoto, saveMemory } from '../lib/api'
 import {
   fileBaseName,
   fileExtension,
@@ -22,20 +23,25 @@ import { Icon } from './icons'
 const ACCEPTED_FILES = /\.(?:heic|heif|jpe?g|webp)$/i
 const ACCEPT_ATTRIBUTE = '.heic,.heif,.jpg,.jpeg,.webp,image/heic,image/heif,image/jpeg,image/webp'
 const MAX_FILES = 12
+const MAX_FILE_BYTES = 25 * 1024 * 1024
 
 interface DraftFile {
   id: string
   file: File
   previewUrl: string
+  suffix: string
   heic: boolean
   parsing: boolean
   meta: PhotoMetadata
   caption: string
 }
 
-interface DevMemoryDraftModalProps {
+interface MemoryComposerProps {
   onClose: () => void
+  onSaved: () => void
 }
+
+type UploadState = 'uploading' | 'done'
 
 let draftSequence = 0
 function nextDraftId(): string {
@@ -50,13 +56,13 @@ function fallbackDate(): string {
   return `${now.getFullYear()}-${month}-${day}`
 }
 
-function buildObjectKey(file: File, date: string, title: string): string {
+function buildObjectKey(file: File, date: string, title: string, suffix: string): string {
   const isoDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : fallbackDate()
   const [year, month, day] = isoDate.split('-')
   const extension = fileExtension(file.name) || 'jpg'
-  const folder = slugify(title || 'memory')
-  const base = slugify(fileBaseName(file.name))
-  return `photos/${year}/${month}/${day}/${folder}/${base}.${extension}`
+  const folder = slugify(title) || 'memory'
+  const base = slugify(fileBaseName(file.name)) || 'photo'
+  return `photos/${year}/${month}/${day}/${folder}/${base}-${suffix}.${extension}`
 }
 
 function pickerIcon(): L.DivIcon {
@@ -154,7 +160,7 @@ function LocationPicker({
   return <div className="draft-picker" ref={element} aria-label="Click the map to pick coordinates" />
 }
 
-export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
+export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState('')
   const [category, setCategory] = useState<MemoryCategory>('date')
@@ -165,12 +171,18 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
   const [dragOver, setDragOver] = useState(false)
   const [fileError, setFileError] = useState('')
   const [toast, setToast] = useState('')
-  const [includeRoute, setIncludeRoute] = useState(true)
+  const [publishing, setPublishing] = useState(false)
+  const [publishStep, setPublishStep] = useState('')
+  const [publishError, setPublishError] = useState('')
+  const [uploads, setUploads] = useState<Record<string, UploadState>>({})
 
   const fileInput = useRef<HTMLInputElement>(null)
   const objectUrls = useRef<Set<string>>(new Set())
   const toastTimer = useRef<number | undefined>(undefined)
   const onCloseRef = useRef(onClose)
+  const [draftId, setDraftId] = useState(() =>
+    crypto.randomUUID().replace(/-/g, '').slice(0, 8),
+  )
 
   useEffect(() => {
     onCloseRef.current = onClose
@@ -204,20 +216,28 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
     const incoming = Array.from(list)
     if (!incoming.length) return
 
-    const accepted = incoming.filter((file) => ACCEPTED_FILES.test(file.name))
-    const unsupported = incoming.length - accepted.length
+    const supported = incoming.filter((file) => ACCEPTED_FILES.test(file.name))
+    const tooLarge = supported.filter((file) => file.size > MAX_FILE_BYTES)
+    const accepted = supported.filter((file) => file.size <= MAX_FILE_BYTES)
+    const unsupported = incoming.length - supported.length
     const room = Math.max(0, MAX_FILES - files.length)
     const chosen = accepted.slice(0, room)
 
+    const messages: string[] = []
     if (unsupported > 0) {
-      setFileError(
+      messages.push(
         `${unsupported} file${unsupported === 1 ? '' : 's'} skipped. Use HEIC, HEIF, JPG, JPEG, or WebP.`,
       )
-    } else if (accepted.length > room) {
-      setFileError(`You can attach up to ${MAX_FILES} photos to one memory draft.`)
-    } else {
-      setFileError('')
     }
+    if (tooLarge.length > 0) {
+      messages.push(
+        `${tooLarge.length} photo${tooLarge.length === 1 ? '' : 's'} over 25 MB ${tooLarge.length === 1 ? 'was' : 'were'} skipped.`,
+      )
+    }
+    if (accepted.length > room) {
+      messages.push(`You can attach up to ${MAX_FILES} photos to one memory.`)
+    }
+    setFileError(messages.join(' '))
 
     if (!chosen.length) return
 
@@ -228,6 +248,7 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
         id: nextDraftId(),
         file,
         previewUrl,
+        suffix: crypto.randomUUID().replace(/-/g, '').slice(0, 8),
         heic: isHeicFile(file),
         parsing: true,
         meta: {},
@@ -282,6 +303,7 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
   function resetDraft() {
     objectUrls.current.forEach((url) => URL.revokeObjectURL(url))
     objectUrls.current.clear()
+    setDraftId(crypto.randomUUID().replace(/-/g, '').slice(0, 8))
     setFiles([])
     setTitle('')
     setDate('')
@@ -290,7 +312,10 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
     setLatitude('')
     setLongitude('')
     setFileError('')
-    setIncludeRoute(true)
+    setPublishError('')
+    setPublishStep('')
+    setUploads({})
+    setPublishing(false)
     showToast('Draft cleared')
   }
 
@@ -306,20 +331,17 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
     latNumber !== null && lngNumber !== null && coordsValid ? [latNumber, lngNumber] : [0, 0]
   const pickerPosition: [number, number] | null = coordsValid ? coords : null
 
-  const keyFor = (draft: DraftFile) => buildObjectKey(draft.file, date, title)
+  const keyFor = (draft: DraftFile) =>
+    buildObjectKey(draft.file, date, title, draft.suffix)
   const gpsPhotos = files.filter((draft) => draft.meta.gps)
 
   const entry: Memory = {
-    id: `${slugify(title || 'memory')}-${date || 'undated'}`,
+    id: `${slugify(title || 'memory')}-${date || 'undated'}-${draftId}`,
     title: title.trim() || 'Untitled memory',
     date,
     category,
     coords: coordsValid ? coords : [0, 0],
     story: story.trim(),
-  }
-
-  if (category === 'trip' && includeRoute && gpsPhotos.length > 1) {
-    entry.polyline = gpsPhotos.map((draft) => draft.meta.gps!)
   }
 
   if (files.length) {
@@ -338,16 +360,12 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
   if (!date) issues.push('Pick the memory date.')
   if (!coordsValid) issues.push('Set latitude + longitude, tap the map, or use photo GPS.')
   const ready = issues.length === 0
-
-  const firstKey = files[0] ? keyFor(files[0]) : ''
-  const wranglerExample = files[0]
-    ? `npx wrangler r2 object put <BUCKET>/${firstKey} --file="./${files[0].file.name}"`
-    : 'npx wrangler r2 object put <BUCKET>/photos/2026/05/12/our-trip/photo.jpg --file="./photo.jpg"'
+  const totalBytes = files.reduce((sum, draft) => sum + draft.file.size, 0)
 
   async function copyJson() {
     if (!ready) return
     const ok = await copyText(entryJson)
-    showToast(ok ? 'JSON copied — paste it into public/data/memories.json' : 'Could not copy automatically')
+    showToast(ok ? 'JSON copied' : 'Could not copy automatically')
   }
 
   function downloadJson() {
@@ -356,15 +374,31 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
     showToast('JSON entry downloaded')
   }
 
-  async function copyKey(key: string) {
-    const ok = await copyText(key)
-    showToast(ok ? 'R2 key copied' : 'Could not copy key')
-  }
+  async function publish() {
+    if (!ready || publishing) return
 
-  async function copyAllKeys() {
-    if (!files.length) return
-    const ok = await copyText(files.map(keyFor).join('\n'))
-    showToast(ok ? 'All R2 keys copied' : 'Could not copy keys')
+    setPublishing(true)
+    setPublishError('')
+    setPublishStep(files.length ? 'Uploading photos…' : 'Saving memory…')
+
+    try {
+      for (const draft of files) {
+        setPublishStep(`Uploading ${draft.file.name}…`)
+        setUploads((current) => ({ ...current, [draft.id]: 'uploading' }))
+        await uploadPhoto(draft.file, keyFor(draft))
+        setUploads((current) => ({ ...current, [draft.id]: 'done' }))
+      }
+
+      setPublishStep('Saving memory…')
+      await saveMemory(entry)
+      showToast('Memory saved')
+      onSaved()
+      onClose()
+    } catch (error) {
+      setPublishStep('')
+      setPublishError(error instanceof Error ? error.message : 'Could not save this memory.')
+      setPublishing(false)
+    }
   }
 
   const hasPhotos = files.length > 0
@@ -386,15 +420,15 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
           <div className="dev-modal__heading">
             <span className="dev-badge">
               <span className="dev-badge__dot" aria-hidden="true" />
-              Dev only
+              Admin studio
             </span>
-            <h2 id="dev-modal-title">Author Memory JSON</h2>
+            <h2 id="dev-modal-title">Add a memory</h2>
             <p>
-              Drop photos, pull EXIF locally, pick the spot, and copy a ready-to-paste
-              <code> memories.json </code> entry. Nothing leaves this browser.
+              Drop photos, pull EXIF locally, pick the spot, then publish. Photos upload privately
+              through the Worker to R2.
             </p>
           </div>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Close dev author">
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Close composer">
             <Icon name="x" size={20} />
           </button>
         </header>
@@ -442,9 +476,9 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
                 <span className="dropzone__icon" aria-hidden="true">
                   <Icon name="upload" size={24} />
                 </span>
-                <strong>Drop iPhone photos here</strong>
+                <strong>Drop photos here</strong>
                 <span>or click to choose files</span>
-                <small>EXIF date, GPS, and camera model are read on-device with exifr.</small>
+                <small>HEIC, HEIF, JPG, and WebP up to 25 MB each. EXIF is read on-device.</small>
               </div>
 
               <input
@@ -541,14 +575,16 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
 
                           <div className="draft-photo__key">
                             <code title={key}>{key}</code>
-                            <button
-                              className="icon-button icon-button--mini"
-                              type="button"
-                              onClick={() => void copyKey(key)}
-                              aria-label={`Copy R2 key for ${draft.file.name}`}
-                            >
-                              <Icon name="copy" size={13} />
-                            </button>
+                            {uploads[draft.id] === 'uploading' ? (
+                              <span className="draft-photo__upload">
+                                <span className="spinner" aria-hidden="true" />
+                              </span>
+                            ) : null}
+                            {uploads[draft.id] === 'done' ? (
+                              <span className="draft-photo__uploaded" title="Uploaded to R2">
+                                <Icon name="check" size={13} />
+                              </span>
+                            ) : null}
                             <button
                               className="icon-button icon-button--mini icon-button--danger"
                               type="button"
@@ -693,29 +729,15 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
                   }}
                 />
               </div>
-
-              {category === 'trip' && gpsPhotos.length > 1 ? (
-                <label className="check-field">
-                  <input
-                    type="checkbox"
-                    checked={includeRoute}
-                    onChange={(event) => setIncludeRoute(event.target.checked)}
-                  />
-                  <span>
-                    Build a route polyline from the {gpsPhotos.length} GPS-tagged photos, in upload
-                    order.
-                  </span>
-                </label>
-              ) : null}
             </section>
           </div>
 
-          <aside className="dev-modal__side" aria-label="JSON and R2 upload helper">
+          <aside className="dev-modal__side" aria-label="Publish controls">
             <div className="json-panel">
               <div className="json-panel__head">
                 <div>
-                  <span className="json-panel__eyebrow">Draft output</span>
-                  <h3>memories.json</h3>
+                  <span className="json-panel__eyebrow">Ready to publish</span>
+                  <h3>Save to R2</h3>
                 </div>
                 <span className={`json-panel__status ${ready ? 'is-ready' : ''}`}>
                   {ready ? 'Ready' : 'Needs details'}
@@ -734,80 +756,99 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
               ) : (
                 <p className="json-panel__hint">
                   <Icon name="check" size={13} />
-                  Valid entry. Paste it at the end of the memories array.
+                  This will upload the photos and save the memory entry.
                 </p>
               )}
 
-              <pre className="json-preview" tabIndex={0} aria-label="Draft JSON entry">
-                {entryJson}
-              </pre>
+              <dl className="publish-facts">
+                <div>
+                  <dt>Photos</dt>
+                  <dd>{files.length}</dd>
+                </div>
+                <div>
+                  <dt>Upload size</dt>
+                  <dd>{formatBytes(totalBytes)}</dd>
+                </div>
+              </dl>
+
+              {files.length ? (
+                <ul className="upload-list" aria-label="Upload progress">
+                  {files.map((draft) => {
+                    const state = uploads[draft.id]
+                    return (
+                      <li className="upload-row" data-state={state ?? 'pending'} key={draft.id}>
+                        <span className="upload-row__icon" aria-hidden="true">
+                          {state === 'uploading' ? (
+                            <span className="spinner" />
+                          ) : state === 'done' ? (
+                            <Icon name="check" size={12} />
+                          ) : (
+                            <Icon name="image" size={12} />
+                          )}
+                        </span>
+                        <span className="upload-row__name" title={draft.file.name}>
+                          {draft.file.name}
+                        </span>
+                        <span className="upload-row__state">
+                          {state === 'uploading' ? 'Uploading' : state === 'done' ? 'Uploaded' : 'Waiting'}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : null}
+
+              {publishing && publishStep ? (
+                <p className="publish-status" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  {publishStep}
+                </p>
+              ) : null}
+
+              {publishError ? (
+                <p className="form-message form-message--error" role="alert">
+                  <Icon name="alert" size={14} />
+                  {publishError}
+                </p>
+              ) : null}
 
               <div className="json-actions">
                 <button
                   type="button"
                   className="primary-button"
+                  onClick={() => void publish()}
+                  disabled={!ready || publishing}
+                >
+                  {publishing ? (
+                    <span className="spinner spinner--on-dark" aria-hidden="true" />
+                  ) : (
+                    <Icon name="upload" size={15} />
+                  )}
+                  {publishing ? 'Publishing' : 'Upload & save'}
+                </button>
+                <button
+                  type="button"
+                  className="soft-button"
                   onClick={() => void copyJson()}
-                  disabled={!ready}
+                  disabled={!ready || publishing}
                 >
                   <Icon name="copy" size={15} />
                   Copy JSON
                 </button>
                 <button
                   type="button"
-                  className="soft-button"
+                  className="text-link"
                   onClick={downloadJson}
-                  disabled={!ready}
+                  disabled={!ready || publishing}
                 >
-                  <Icon name="download" size={15} />
+                  <Icon name="download" size={12} />
                   Download
                 </button>
               </div>
-            </div>
 
-            <div className="r2-panel">
-              <div className="r2-panel__head">
-                <span className="r2-panel__icon" aria-hidden="true">
-                  <Icon name="route" size={16} />
-                </span>
-                <div>
-                  <h3>Upload to R2</h3>
-                  <p>Static Worker, no upload credentials in the browser.</p>
-                </div>
-              </div>
-
-              <dl className="r2-facts">
-                <div>
-                  <dt>Public base</dt>
-                  <dd>{R2_PUBLIC_URL || 'VITE_R2_PUBLIC_URL not set'}</dd>
-                </div>
-                <div>
-                  <dt>Objects</dt>
-                  <dd>{files.length}</dd>
-                </div>
-              </dl>
-
-              {files.length ? (
-                <button type="button" className="soft-button soft-button--wide" onClick={() => void copyAllKeys()}>
-                  <Icon name="copy" size={14} />
-                  Copy all R2 keys
-                </button>
-              ) : null}
-
-              <p className="r2-panel__label">Wrangler CLI example</p>
-              <pre className="r2-command">{wranglerExample}</pre>
-              <button
-                type="button"
-                className="text-link"
-                onClick={() => void copyText(wranglerExample).then((ok) => showToast(ok ? 'Command copied' : 'Could not copy'))}
-              >
-                <Icon name="copy" size={12} />
-                Copy command
-              </button>
-
-              <p className="r2-panel__note">
-                Or upload the files through the R2 dashboard, preserving each key. Then commit the
-                JSON entry to <code>public/data/memories.json</code> and rebuild. The deployed Worker
-                only serves <code>dist/</code>.
+              <p className="json-panel__hint">
+                <Icon name="lock" size={13} />
+                Photos and memories are private. Only people with the PIN can open them.
               </p>
             </div>
 
@@ -821,15 +862,25 @@ export function DevMemoryDraftModal({ onClose }: DevMemoryDraftModalProps) {
         <footer className="dev-modal__footer">
           <span>
             <Icon name="lock" size={13} />
-            Dev-only tooling. Production builds expose no authoring UI.
+            Shared admin studio. Both of you can add memories.
           </span>
           <div className="dev-modal__footer-actions">
             <button type="button" className="soft-button" onClick={resetDraft}>
               <Icon name="refresh" size={14} />
               Reset
             </button>
-            <button type="button" className="primary-button" onClick={onClose}>
-              Done
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => void publish()}
+              disabled={!ready || publishing}
+            >
+              {publishing ? (
+                <span className="spinner spinner--on-dark" aria-hidden="true" />
+              ) : (
+                <Icon name="upload" size={15} />
+              )}
+              {publishing ? 'Publishing' : 'Upload & save'}
             </button>
           </div>
         </footer>

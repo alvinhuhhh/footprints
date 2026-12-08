@@ -23,12 +23,6 @@
     "category": "trip",
     "coords": [44.135, 9.684],
     "story": "Three days of slow trains, salt-dried hair, and focaccia eaten on harbour walls. We missed one connection and found the best little beach because of it.",
-    "polyline": [
-      [44.4056, 8.9463],
-      [44.2448, 9.4076],
-      [44.1461, 9.6543],
-      [44.135, 9.684]
-    ],
     "photos": [
       {
         "src": "/data/sample/beach.webp",
@@ -63,12 +57,6 @@
     "category": "trip",
     "coords": [36.3932, 25.4615],
     "story": "No itinerary, no reservations, one ferry ticket and a room with a very optimistic view of the caldera. We swam before breakfast and watched the sunset from a rooftop with plastic chairs.",
-    "polyline": [
-      [37.9838, 23.7275],
-      [37.2, 24.4],
-      [36.8, 25.1],
-      [36.3932, 25.4615]
-    ],
     "photos": [
       {
         "src": "/data/sample/santorini.webp",
@@ -103,12 +91,6 @@
     "category": "trip",
     "coords": [37.0179, -7.9304],
     "story": "Lisbon to the Algarve the long way, windows down, one questionable playlist on repeat. We stopped at every viewpoint that looked like it might have a pastel de nata nearby, which was most of them.",
-    "polyline": [
-      [38.7223, -9.1393],
-      [38.2146, -8.907],
-      [37.7412, -8.6],
-      [37.0179, -7.9304]
-    ],
     "photos": [
       {
         "src": "/data/sample/coast-road.webp",

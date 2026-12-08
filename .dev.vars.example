@@ -1,0 +1,16 @@
+# Local Worker secrets — copy this file to `.dev.vars` (git-ignored).
+#
+# `npm run dev` runs the real Worker through the Cloudflare Vite plugin, so the
+# API, R2 binding, and PIN session cookie all work locally.
+#
+# Localhost is treated as a development environment: while APP_PIN_HASH is
+# empty, the PIN is 0000 and a throwaway session secret is used.
+
+# Hex SHA-256 of the 4-digit PIN. Empty = local fallback PIN 0000.
+# Generate one with:
+#   node -e "console.log(require('crypto').createHash('sha256').update('1234').digest('hex'))"
+APP_PIN_HASH=
+
+# HMAC key for the session cookie. Any long random string works locally.
+# Production must set this as a Worker secret.
+SESSION_SECRET=footprints-local-dev-only

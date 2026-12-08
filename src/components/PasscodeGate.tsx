@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { APP_PIN_HASH, DEV_FALLBACK_PIN, IS_DEV } from '../lib/config'
+import { IS_DEV } from '../lib/config'
 import {
-  PIN_LENGTH,
-  isValidPin,
-  persistUnlockedState,
-  readUnlockedState,
-  verifyPin,
-} from '../lib/pin'
+  checkSession,
+  UNAUTHORIZED_EVENT,
+  unlock,
+} from '../lib/api'
+import { PIN_LENGTH, isValidPin } from '../lib/pin'
 import { Icon } from './icons'
 
 interface PasscodeGateProps {
   children: ReactNode
 }
 
+type GatePhase = 'checking' | 'locked' | 'unlocked'
+
 export function PasscodeGate({ children }: PasscodeGateProps) {
-  const [unlocked, setUnlocked] = useState(readUnlockedState)
+  const [phase, setPhase] = useState<GatePhase>('checking')
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
@@ -22,33 +23,45 @@ export function PasscodeGate({ children }: PasscodeGateProps) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!unlocked) {
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 350)
-      return () => window.clearTimeout(timer)
+    let cancelled = false
+
+    void checkSession().then((unlocked) => {
+      if (!cancelled) setPhase(unlocked ? 'unlocked' : 'locked')
+    })
+
+    function onUnauthorized() {
+      setPhase('locked')
+      setPin('')
+      setError('Your session ended. Enter the PIN to open the map again.')
     }
-    return undefined
-  }, [unlocked])
+
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    return () => {
+      cancelled = true
+      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (phase !== 'locked') return undefined
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 350)
+    return () => window.clearTimeout(timer)
+  }, [phase])
 
   async function attempt(value: string) {
     if (!isValidPin(value) || checking) return
     setChecking(true)
     setError('')
 
-    const ok = await verifyPin(value)
+    const result = await unlock(value)
 
-    if (ok) {
-      persistUnlockedState()
-      setUnlocked(true)
+    if (result.ok) {
+      setPhase('unlocked')
       setChecking(false)
       return
     }
 
-    const message =
-      !APP_PIN_HASH && !IS_DEV
-        ? 'This build has no PIN configured. Add VITE_APP_PIN_HASH and rebuild.'
-        : 'That PIN doesn’t match. Take a breath and try again.'
-
-    setError(message)
+    setError(result.message)
     setPin('')
     setAttemptKey((key) => key + 1)
     setChecking(false)
@@ -70,7 +83,34 @@ export function PasscodeGate({ children }: PasscodeGateProps) {
     }
   }
 
-  if (unlocked) return <>{children}</>
+  if (phase === 'unlocked') return <>{children}</>
+
+  if (phase === 'checking') {
+    return (
+      <main className="gate">
+        <div className="gate__grain" aria-hidden="true" />
+        <div className="gate__rings" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+
+        <section className="gate__card" aria-labelledby="gate-checking-title">
+          <div className="gate__mark" aria-hidden="true">
+            <Icon name="footprints" size={26} />
+          </div>
+
+          <p className="eyebrow">A private little atlas</p>
+          <h1 id="gate-checking-title" className="gate__title">
+            Footprints
+          </h1>
+          <p className="gate__subtitle">
+            <span className="spinner" aria-hidden="true" /> Checking your session…
+          </p>
+        </section>
+      </main>
+    )
+  }
 
   return (
     <main className="gate">
@@ -148,8 +188,8 @@ export function PasscodeGate({ children }: PasscodeGateProps) {
               </p>
             ) : (
               <p id="pin-help" className="gate__hint">
-                {IS_DEV && !APP_PIN_HASH
-                  ? `Dev mode is unlocked with ${DEV_FALLBACK_PIN}.`
+                {IS_DEV
+                  ? 'Dev mode is unlocked with 0000.'
                   : 'Four digits, just between us.'}
               </p>
             )}

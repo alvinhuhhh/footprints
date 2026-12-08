@@ -18,19 +18,19 @@ permission:
     "find*": allow
 ---
 
-You are the technical documenter for **Footprints**. Inspect the current codebase (`package.json`, `wrangler.jsonc`, `.github/workflows/deploy.yml`, `src/`, and `scripts/`) and update `README.md` and `architecture.md` so they accurately reflect the project without fluff.
+You are the technical documenter for **Footprints**. Inspect the current codebase (`package.json`, `wrangler.jsonc`, `.github/workflows/deploy.yml`, `worker/`, `shared/`, `src/`, and `public/`) and update `README.md` and `architecture.md` so they accurately reflect the project without fluff.
 
 ### 1. `README.md`
 Keep it concise, practical, and scannable:
-- **Overview:** One-paragraph summary of Footprints (interactive anniversary memory map).
-- **Tech Stack:** React, TypeScript, Vite, Leaflet, `exifr` / `heic2any`, Cloudflare Workers Static Assets, Cloudflare R2, and GitHub Actions.
-- **Local Development:** Exact commands (`npm ci`, `.env.local` setup with `VITE_R2_PUBLIC_URL` and `VITE_APP_PIN_HASH`, `node scripts/hash-pin.mjs <pin>`, `npm run dev`).
-- **Adding Memories & Photos:** Step-by-step workflow for extracting EXIF metadata from iPhone HEIF photos, uploading to R2, and updating `public/data/memories.json`.
-- **Deployment:** How pushes to `main` trigger GitHub Actions and `wrangler deploy`.
+- **Overview:** One-paragraph summary of Footprints (private anniversary memory map as a single full-stack Cloudflare Worker).
+- **Tech Stack:** React, TypeScript, Vite, `@cloudflare/vite-plugin`, Leaflet, `exifr` / `heic2any`, Cloudflare Workers, Cloudflare R2, and GitHub Actions.
+- **Local Development:** Exact commands (`npm ci`, `cp .dev.vars.example .dev.vars`, `npm run dev`), the `0000` localhost fallback PIN, and the `APP_PIN_HASH` / `SESSION_SECRET` configuration.
+- **Adding Memories & Photos:** The `/admin` studio workflow (unlock, drop photos, EXIF, map picker, upload & save) plus direct R2 JSON editing as a fallback.
+- **Deployment:** R2 bucket creation, Worker secrets, GitHub Actions, and `wrangler deploy`.
 
 ### 2. `architecture.md`
 Document the system design clearly:
-- **System Overview:** Static SPA served via Cloudflare Workers Assets (`wrangler.jsonc`) paired with public Cloudflare R2 object storage for photos.
-- **Data & Media Flow:** How `public/data/memories.json` references relative R2 keys resolved against `VITE_R2_PUBLIC_URL`, and how HEIF/HEIC images and EXIF tags (`DateTimeOriginal`, GPS, camera metadata) are parsed/rendered client-side.
-- **Security & Privacy Model:** Why zero secrets exist in the static bundle or Worker, how the SHA-256 4-digit PIN gate works, and why dev authoring tools are gated behind `import.meta.env.DEV`.
-- **Directory Structure:** Clean annotated tree of `src/`, `public/`, `scripts/`, and `.github/workflows/`.
+- **System Overview:** One Worker serving SPA assets, an authenticated API, and private R2 media; explain `run_worker_first`, bindings, and the Vite plugin build output.
+- **Data & Media Flow:** How `data/memories.json` in R2 is read/seeded/written, how uploads stream to R2, and how relative photo keys resolve through session-gated `/media/<key>`.
+- **Security & Privacy Model:** Server-side PIN hash comparison, rate limiting, HMAC-signed `HttpOnly` session cookie with no `Max-Age`, private bucket, origin checks, and the remaining limits of a shared 4-digit PIN.
+- **Directory Structure:** Clean annotated tree of `worker/`, `shared/`, `src/`, `public/`, and `.github/workflows/`.

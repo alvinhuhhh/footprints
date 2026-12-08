@@ -1,5 +1,3 @@
-import type { LatLngTuple } from '../types'
-
 const dayFormatter = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
   month: 'long',
@@ -72,33 +70,6 @@ export function formatBytes(bytes: number): string {
 export function formatCoord(coord: [number, number], precision = 5): string {
   const [lat, lng] = coord
   return `${lat.toFixed(precision)}, ${lng.toFixed(precision)}`
-}
-
-export function formatDistance(km: number): string {
-  if (!Number.isFinite(km)) return ''
-  if (km < 1) return `${Math.round(km * 1000)} m`
-  return `${km < 10 ? km.toFixed(1) : Math.round(km).toLocaleString('en-US')} km`
-}
-
-export function haversineKm(a: LatLngTuple, b: LatLngTuple): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180
-  const earthRadiusKm = 6371
-  const dLat = toRad(b[0] - a[0])
-  const dLng = toRad(b[1] - a[1])
-  const lat1 = toRad(a[0])
-  const lat2 = toRad(b[0])
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2
-  return 2 * earthRadiusKm * Math.asin(Math.sqrt(h))
-}
-
-export function polylineDistanceKm(points: LatLngTuple[]): number {
-  let total = 0
-  for (let i = 1; i < points.length; i += 1) {
-    total += haversineKm(points[i - 1], points[i])
-  }
-  return total
 }
 
 export function isValidLatLng(lat: number, lng: number): boolean {

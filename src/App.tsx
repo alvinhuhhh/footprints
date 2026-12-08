@@ -1,87 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { DevMemoryDraftModal } from './components/DevMemoryDraftModal'
+import { AdminPage } from './components/AdminPage'
 import { MemoryDrawer } from './components/MemoryDrawer'
 import { MemoryMap } from './components/MemoryMap'
 import { PasscodeGate } from './components/PasscodeGate'
 import { Icon } from './components/icons'
-import { IS_DEV } from './lib/config'
-import { isValidLatLng } from './lib/format'
-import type {
-  CategoryFilter,
-  LatLngTuple,
-  Memory,
-  MemoryCategory,
-  MemoryPhoto,
-} from './types'
-
-const VALID_CATEGORIES = new Set<MemoryCategory>(['date', 'trip', 'wishlist'])
-
-function isLatLngTuple(value: unknown): value is LatLngTuple {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === 'number' &&
-    typeof value[1] === 'number' &&
-    isValidLatLng(value[0], value[1])
-  )
-}
-
-function toPhoto(value: unknown): MemoryPhoto | null {
-  if (!value || typeof value !== 'object') return null
-  const candidate = value as Record<string, unknown>
-  if (typeof candidate.src !== 'string' || !candidate.src.trim()) return null
-
-  const photo: MemoryPhoto = { src: candidate.src }
-  if (typeof candidate.caption === 'string') photo.caption = candidate.caption
-  if (typeof candidate.takenAt === 'string') photo.takenAt = candidate.takenAt
-  if (typeof candidate.camera === 'string') photo.camera = candidate.camera
-  if (isLatLngTuple(candidate.gps)) photo.gps = candidate.gps
-  return photo
-}
-
-function toMemory(value: unknown): Memory | null {
-  if (!value || typeof value !== 'object') return null
-  const candidate = value as Record<string, unknown>
-
-  if (typeof candidate.id !== 'string' || !candidate.id.trim()) return null
-  if (typeof candidate.title !== 'string' || !candidate.title.trim()) return null
-  if (typeof candidate.date !== 'string' || !candidate.date.trim()) return null
-  if (typeof candidate.category !== 'string') return null
-  if (!VALID_CATEGORIES.has(candidate.category as MemoryCategory)) return null
-  if (!isLatLngTuple(candidate.coords)) return null
-
-  const memory: Memory = {
-    id: candidate.id,
-    title: candidate.title,
-    date: candidate.date,
-    category: candidate.category as MemoryCategory,
-    coords: candidate.coords,
-    story: typeof candidate.story === 'string' ? candidate.story : '',
-  }
-
-  if (Array.isArray(candidate.polyline)) {
-    const points = candidate.polyline.filter(isLatLngTuple)
-    if (points.length >= 2) memory.polyline = points
-  }
-
-  if (Array.isArray(candidate.photos)) {
-    const photos = candidate.photos
-      .map(toPhoto)
-      .filter((photo): photo is MemoryPhoto => photo !== null)
-    if (photos.length) memory.photos = photos
-  }
-
-  return memory
-}
-
-function sortMemories(memories: Memory[]): Memory[] {
-  return [...memories].sort((a, b) => {
-    const timeA = new Date(a.date).getTime()
-    const timeB = new Date(b.date).getTime()
-    if (Number.isNaN(timeA) || Number.isNaN(timeB)) return a.date.localeCompare(b.date)
-    return timeA - timeB
-  })
-}
+import { fetchMemories } from './lib/api'
+import { parseMemories } from '../shared/memory.ts'
+import type { CategoryFilter, Memory, MemoryCategory } from './types'
 
 function yearRangeOf(memories: Memory[]): string {
   const years = memories
@@ -123,8 +48,7 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
         Try again
       </button>
       <p className="app-gate__hint">
-        Expected <code>public/data/memories.json</code> to be available at{' '}
-        <code>/data/memories.json</code>.
+        Memories are served by the Worker from <code>data/memories.json</code> in R2.
       </p>
     </main>
   )
@@ -136,31 +60,14 @@ function FootprintsApp() {
   const [filter, setFilter] = useState<CategoryFilter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
-  const [devOpen, setDevOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
 
     async function load() {
       try {
-        const response = await fetch('/data/memories.json', {
-          headers: { Accept: 'application/json' },
-          cache: 'no-cache',
-        })
-
-        if (!response.ok) {
-          throw new Error(`Could not load memories.json (HTTP ${response.status}).`)
-        }
-
-        const raw: unknown = await response.json()
-        if (!Array.isArray(raw)) {
-          throw new Error('memories.json must contain an array of memory entries.')
-        }
-
-        const parsed = sortMemories(
-          raw.map(toMemory).filter((memory): memory is Memory => memory !== null),
-        )
-
+        const raw = await fetchMemories()
+        const parsed = parseMemories(raw)
         if (!cancelled) setMemories(parsed)
       } catch (loadError) {
         if (cancelled) return
@@ -252,7 +159,6 @@ function FootprintsApp() {
         onNext={nextMemory}
         hasPrev={hasPrev}
         hasNext={hasNext}
-        onOpenDev={() => setDevOpen(true)}
       />
 
       {selectedMemory ? (
@@ -267,18 +173,15 @@ function FootprintsApp() {
           hasNext={hasNext}
         />
       ) : null}
-
-      {IS_DEV && devOpen ? (
-        <DevMemoryDraftModal onClose={() => setDevOpen(false)} />
-      ) : null}
     </div>
   )
 }
 
+function isAdminPath(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, '')
+  return path === '/admin' || path.endsWith('/admin')
+}
+
 export default function App() {
-  return (
-    <PasscodeGate>
-      <FootprintsApp />
-    </PasscodeGate>
-  )
+  return <PasscodeGate>{isAdminPath() ? <AdminPage /> : <FootprintsApp />}</PasscodeGate>
 }
