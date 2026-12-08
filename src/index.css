@@ -2235,13 +2235,14 @@ pre {
 
 .json-panel {
   overflow: hidden;
+  border: 1px solid var(--line);
   border-radius: 20px;
-  color: #eef7ff;
+  color: var(--ink);
   background:
-    radial-gradient(circle at 100% 0%, rgba(212, 103, 142, 0.3), transparent 40%),
-    radial-gradient(circle at 0% 100%, rgba(112, 117, 187, 0.3), transparent 44%),
-    #223146;
-  box-shadow: 0 22px 46px -28px rgba(24, 41, 62, 0.7);
+    radial-gradient(circle at 100% 0%, rgba(212, 103, 142, 0.1), transparent 42%),
+    radial-gradient(circle at 0% 100%, rgba(185, 138, 217, 0.14), transparent 46%),
+    var(--paper-2);
+  box-shadow: var(--shadow-sm);
 }
 
 .json-panel__head {
@@ -2253,33 +2254,35 @@ pre {
 }
 
 .json-panel__eyebrow {
-  color: rgba(230, 243, 255, 0.45);
-  font-size: 8px;
+  color: var(--rose);
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 .json-panel__head h3 {
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: 13px;
-  font-weight: 500;
+  margin-top: 3px;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .json-panel__status {
-  padding: 3px 7px;
+  padding: 4px 8px;
   border-radius: 999px;
-  color: #f0b9cd;
-  background: rgba(255, 255, 255, 0.08);
-  font-size: 8px;
+  color: var(--rose);
+  background: var(--rose-soft);
+  font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 .json-panel__status.is-ready {
-  color: #b9e8d2;
-  background: rgba(126, 200, 152, 0.12);
+  color: var(--sage);
+  background: rgba(54, 104, 176, 0.12);
 }
 
 .json-issues {
@@ -2287,19 +2290,19 @@ pre {
   flex-direction: column;
   gap: 5px;
   margin: 0 16px 10px;
-  padding: 9px 10px;
-  border-radius: 9px;
+  padding: 10px 11px;
+  border-radius: 10px;
   list-style: none;
-  background: rgba(255, 255, 255, 0.055);
+  background: var(--rose-soft);
 }
 
 .json-issues li {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  color: #f0bfd0;
-  font-size: 9.5px;
-  line-height: 1.4;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .json-panel__hint {
@@ -2307,8 +2310,9 @@ pre {
   align-items: center;
   gap: 5px;
   margin: 0 16px 10px;
-  color: #a8ddc4;
-  font-size: 9.5px;
+  color: var(--muted-strong);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .json-preview {
@@ -2316,12 +2320,13 @@ pre {
   margin: 0;
   padding: 12px 15px 16px;
   overflow: auto;
-  color: #e4eefb;
+  color: var(--ink-soft);
+  background: var(--paper);
   font-size: 9.5px;
   line-height: 1.55;
   tab-size: 2;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  scrollbar-color: rgba(36, 52, 74, 0.18) transparent;
 }
 
 .json-preview::-webkit-scrollbar {
@@ -2331,34 +2336,28 @@ pre {
 
 .json-preview::-webkit-scrollbar-thumb {
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(36, 52, 74, 0.16);
 }
 
 .json-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
   padding: 0 15px 16px;
 }
 
 .json-actions .primary-button {
-  flex: 1;
-  color: var(--ink);
-  background: #eaf5ff;
-}
-
-.json-actions .primary-button:hover:not(:disabled) {
-  background: #f5fbff;
+  grid-column: 1 / -1;
 }
 
 .json-actions .soft-button {
-  color: #eaf5ff;
-  background: transparent;
-  border-color: rgba(255, 255, 255, 0.16);
+  width: 100%;
+  min-height: 38px;
+  padding-inline: 10px;
 }
 
-.json-actions .soft-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.3);
+.json-panel > .json-panel__hint:last-child {
+  margin-bottom: 16px;
 }
 
 .r2-panel {

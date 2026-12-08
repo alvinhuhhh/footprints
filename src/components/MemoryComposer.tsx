@@ -837,11 +837,11 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                 </button>
                 <button
                   type="button"
-                  className="text-link"
+                  className="soft-button"
                   onClick={downloadJson}
                   disabled={!ready || publishing}
                 >
-                  <Icon name="download" size={12} />
+                  <Icon name="download" size={14} />
                   Download
                 </button>
               </div>
