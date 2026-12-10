@@ -1,6 +1,6 @@
 # Architecture
 
-Footprints is a single Cloudflare Worker that serves a React single-page app, a small authenticated JSON API, and private photo bytes from R2. There is no separate backend, database, public bucket, or client-side secret.
+Footprints is a single Cloudflare Worker that serves a React single-page app, a small authenticated JSON API, memory metadata from D1, and private photo bytes from R2. There is no separate backend, public bucket, or client-side secret.
 
 ## System overview
 
@@ -12,7 +12,7 @@ GitHub main ──► Actions (npm ci, vite build) ──► wrangler deploy ─
                                                                        └─ /data/*     (session → assets)
 
 Browser ──► /api/auth/*      PIN unlock + session cookie
-        ──► /api/memories    read/write data/memories.json in R2
+        ──► /api/memories    read/write memories in D1
         ──► /api/photos      stream uploads to R2
         ──► /media/<key>     authenticated photo streaming
         ──► /admin           same SPA, admin view
@@ -20,7 +20,7 @@ Browser ──► /api/auth/*      PIN unlock + session cookie
 
 - **Build:** `@cloudflare/vite-plugin` builds two environments. The client goes to `dist/client`; the Worker goes to `dist/worker`. The plugin also writes a deploy config that `wrangler deploy` discovers automatically.
 - **Routing:** `wrangler.jsonc` sets `run_worker_first` for `/api/*`, `/media/*` and `/data/*`. Everything else goes straight to static assets, with SPA fallback for paths such as `/admin`.
-- **Storage:** one private R2 bucket, bound as `PHOTOS`. It holds photo objects plus the memory index at `data/memories.json`.
+- **Storage:** D1 holds memories and their ordered photo metadata; one private R2 bucket, bound as `PHOTOS`, holds the photo bytes.
 - **Secrets:** `APP_PIN_HASH` and `SESSION_SECRET` are Worker secrets. They are never included in the client bundle.
 - **Validation:** both client and Worker import `shared/memory.ts`, so the runtime schema is identical on both sides.
 
@@ -30,10 +30,10 @@ Browser ──► /api/auth/*      PIN unlock + session cookie
 worker/
   index.ts                 # Router: auth, memories, photos, media, assets
   auth.ts                  # PIN hashing, HMAC session cookie, 401 helper
-  memories.ts              # R2 JSON read/seed/write + CRUD handlers
+  memories.ts              # D1 memory/photo queries + CRUD handlers
   photos.ts                # Key/MIME validation, upload, media, delete
   env.ts                   # Env bindings + development detection
-  seed-memories.json       # Seed written on first read
+  migrations/0001_memories.sql  # memories + memory_photos schema
 shared/
   memory.ts                # Memory types, toMemory/toPhoto, sort/parse
 src/
@@ -77,9 +77,9 @@ vite.config.ts
 | `POST /api/auth/unlock` | PIN body | Rate-limited. Verifies the PIN and sets the session cookie. |
 | `GET /api/auth/session` | none | `{ unlocked, configured }`; used on app load. |
 | `POST /api/auth/lock` | none | Clears the cookie. |
-| `GET /api/memories` | session | Returns the whole sorted memory array as JSON. |
-| `POST /api/memories` | session + same-origin | Validates one entry, replaces by `id` or appends, writes the array. |
-| `DELETE /api/memories/:id` | session + same-origin | Removes the entry; photos stay in R2. |
+| `GET /api/memories` | session | Returns the whole sorted memory array, joined from D1. |
+| `POST /api/memories` | session + same-origin | Validates one entry and upserts it plus its photo rows in one D1 batch. |
+| `DELETE /api/memories/:id` | session + same-origin | Removes the memory and its photo rows; R2 objects stay. |
 | `POST /api/photos` | session + same-origin | Streams a raw image body to R2 using `X-Object-Key`. |
 | `DELETE /api/photos/:key` | session + same-origin | Deletes an R2 object. Not exposed in the admin UI. |
 | `GET /media/<key>` | session | Streams a photo from R2. |
@@ -119,9 +119,9 @@ Sessions are stateless: the Worker does not store a session list, so changing `S
    - Leading-slash paths stay on the origin (`/data/sample/*.webp`).
    - Any other string becomes `/media/<key>`.
 4. `/media/<key>` requires a session and streams the R2 object. The same route is used by `<img>` rendering, EXIF reads, and HEIC conversion, so no cross-origin CORS rule is needed.
-5. `/api/memories` is read directly from R2 on each request. On first read, if `data/memories.json` is missing, the Worker writes the bundled `worker/seed-memories.json` and returns it.
-6. Saving reads the current array, replaces or appends the entry by `id`, sorts, and writes the full JSON object. This is a simple read-modify-write: two simultaneous saves are last-write-wins.
-7. Admin deletes remove the JSON entry only. R2 photo objects are left behind intentionally.
+5. `/api/memories` reads the `memories` and `memory_photos` tables on each request and joins them in the Worker. Photo rows are ordered by `position`.
+6. Saving validates one entry, upserts the `memories` row, replaces all of that memory's `memory_photos` rows, and returns the new memory count — all in one D1 batch, so a failure cannot leave a half-written memory.
+7. Admin deletes remove the memory and its photo rows in one batch. R2 photo objects are left behind intentionally; `npm run db:orphans:check` reports unreferenced files.
 
 ### Upload pipeline
 
@@ -163,7 +163,7 @@ There is no router. `App` checks `window.location.pathname` once: paths ending i
 - **Upload safety:** key shape, extension/MIME pairing, and size are validated; uploads are stored as opaque objects and served with `nosniff`.
 - **Shared access:** anyone with the PIN has full read/write access. There are no roles, per-person accounts, or audit logs.
 - **No encryption:** content is protected by Cloudflare access control and the session gate, not end-to-end encryption.
-- **Static assets:** everything under `dist/client` other than `/data/*` is public. The memory JSON and uploaded photos are not in `dist/client`.
+- **Static assets:** everything under `dist/client` other than `/data/*` is public. Uploaded photos live in R2, and memory metadata lives in D1; neither is in `dist/client`.
 
 ## Configuration
 
@@ -173,6 +173,7 @@ There is no router. `App` checks `window.location.pathname` once: paths ending i
 | `SESSION_SECRET` | Worker secret / `.dev.vars` | HMAC key for session cookies. Rotating it invalidates all sessions. |
 | `ENVIRONMENT` | `wrangler.jsonc` var | `production`. Localhost is treated as development regardless. |
 | `PHOTOS` | `wrangler.jsonc` R2 binding | Bucket name `footprints-photos` by default. |
+| `DB` | `wrangler.jsonc` D1 binding | Database `footprints-db` (`database_id` set for remote deploys). |
 | `AUTH_RATE_LIMITER` | `wrangler.jsonc` rate limit binding | `namespace_id: "4201"`, 10 requests per 60 seconds. |
 | `CLOUDFLARE_API_TOKEN` | GitHub secret | Deploy workflow. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub secret | Deploy workflow. |
@@ -187,16 +188,17 @@ Local values go in `.dev.vars` (git-ignored); `.dev.vars.example` is the templat
 - `tsconfig.node.json` — Vite config
 - `tsconfig.worker.json` — `worker` + `shared`, with `@cloudflare/workers-types`
 
-Vite then builds the Worker environment and the client environment. `wrangler.jsonc` contains the Worker `main`, R2/rate-limit bindings, asset binding, SPA fallback, and the `run_worker_first` routes. `npx wrangler deploy` deploys the generated `dist/worker` output and the `dist/client` assets together.
+Vite then builds the Worker environment and the client environment. `wrangler.jsonc` contains the Worker `main`, D1/R2/rate-limit bindings, asset binding, SPA fallback, and the `run_worker_first` routes. `npx wrangler deploy` deploys the generated `dist/worker` output and the `dist/client` assets together.
 
-The GitHub workflow builds once and deploys with `cloudflare/wrangler-action`, passing `APP_PIN_HASH` and `SESSION_SECRET` as Worker secrets. The R2 bucket is created once with `wrangler r2 bucket create footprints-photos`.
+The GitHub workflow builds once, applies pending D1 migrations with `wrangler d1 migrations apply footprints-db --remote`, then deploys with `cloudflare/wrangler-action`, passing `APP_PIN_HASH` and `SESSION_SECRET` as Worker secrets. The R2 bucket is created once with `wrangler r2 bucket create footprints-photos`; the D1 database with `wrangler d1 create footprints-db`, then `npm run db:migrate:remote`.
 
 ## External services
 
 | Service | Use |
 | --- | --- |
 | Cloudflare Workers | Serves the SPA, API, and private media route. |
-| Cloudflare R2 | Private storage for photos and `data/memories.json`. |
+| Cloudflare D1 | Memories and ordered photo metadata. |
+| Cloudflare R2 | Private storage for photo bytes. |
 | OpenStreetMap tiles | Map tiles and attribution. No API key. |
 | Google Fonts | Fraunces and Inter. |
 | Google Maps | Outbound "Open in Maps" links. |

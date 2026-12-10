@@ -9,7 +9,13 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler d1 migrations apply footprints-db --remote && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply footprints-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply footprints-db --remote",
+    "db:verify:local": "node scripts/verify-d1.mjs --local",
+    "db:verify:remote": "node scripts/verify-d1.mjs",
+    "db:orphans:check": "node scripts/verify-d1.mjs --check-orphans",
+    "db:orphans:delete": "node scripts/verify-d1.mjs --delete-orphans"
   },
   "dependencies": {
     "exifr": "^7.1.3",

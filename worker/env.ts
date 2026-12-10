@@ -5,6 +5,7 @@ export interface RateLimiter {
 export interface Env {
   ASSETS: Fetcher
   PHOTOS: R2Bucket
+  DB: D1Database
   APP_PIN_HASH?: string
   SESSION_SECRET?: string
   ENVIRONMENT?: string

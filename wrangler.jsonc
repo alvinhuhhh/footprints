@@ -15,6 +15,14 @@
       "bucket_name": "footprints-photos"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "footprints-db",
+      "database_id": "b68edec8-ad35-4f3c-9c63-93166031bcce",
+      "migrations_dir": "worker/migrations"
+    }
+  ],
   "ratelimits": [
     {
       "name": "AUTH_RATE_LIMITER",

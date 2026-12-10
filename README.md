@@ -2,33 +2,34 @@
 
 A private, mobile-first anniversary memory map. Dates, trips and someday-list places are pinned on a full-screen Leaflet map, each with a story, photos and the EXIF details behind them.
 
-Footprints is a **single full-stack Cloudflare Worker**: it serves the React app, stores memories and photos in a private R2 bucket, and streams every photo through an authenticated Worker route.
+Footprints is a **single full-stack Cloudflare Worker**: it serves the React app, stores memories in Cloudflare D1, keeps photo bytes in a private R2 bucket, and streams every photo through an authenticated Worker route.
 
 ## What's inside
 
 - **Server-side 4-digit PIN gate** — the PIN hash never ships to the browser. A successful unlock sets an HMAC-signed, `HttpOnly`, `SameSite=Strict` session cookie with no `Max-Age`, so closing the browser asks for the PIN again. Login attempts are rate-limited.
-- **Private R2 storage** — memories live at the R2 key `data/memories.json`; photos live under `photos/YYYY/MM/DD/<slug>/…`. The bucket needs no public URL or CORS rules.
+- **Private D1 + R2 storage** — memories and photo metadata live in D1; photo bytes live under `photos/YYYY/MM/DD/<slug>/…` in a private R2 bucket. The bucket needs no public URL or CORS rules.
 - **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
-- **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Uploads stream straight to R2; the memory is written to the shared JSON file.
+- **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
 - **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a scrollable top-to-bottom chronological timeline.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback.
 - **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic2any` automatically.
 
 ## Tech stack
 
-React 19 · TypeScript · Vite 8 · Cloudflare Vite plugin · Cloudflare Workers · Cloudflare R2 · Leaflet · exifr · heic2any · GitHub Actions
+React 19 · TypeScript · Vite 8 · Cloudflare Vite plugin · Cloudflare Workers · Cloudflare D1 · Cloudflare R2 · Leaflet · exifr · heic2any · GitHub Actions
 
 ## Local development
 
 ```bash
 npm ci
 cp .dev.vars.example .dev.vars
+npm run db:migrate:local
 npm run dev
 ```
 
-Open the printed URL. `npm run dev` runs the real Worker through the Cloudflare Vite plugin, with a local R2 bucket emulated by Wrangler/Miniflare. On localhost, an empty `APP_PIN_HASH` means the PIN is **`0000`**.
+Open the printed URL. `npm run dev` runs the real Worker through the Cloudflare Vite plugin, with local D1 and R2 emulated by Wrangler/Miniflare. On localhost, an empty `APP_PIN_HASH` means the PIN is **`0000`**.
 
-On the first read the Worker seeds `data/memories.json` from [`worker/seed-memories.json`](worker/seed-memories.json), so the demo map works with no setup.
+A fresh local database starts empty, so the map is blank until you add memories through `/admin`.
 
 ### Worker configuration
 
@@ -37,7 +38,8 @@ On the first read the Worker seeds `data/memories.json` from [`worker/seed-memor
 | `APP_PIN_HASH` | Worker secret | Lowercase hex SHA-256 of the 4-digit PIN. Required in production; blank on localhost falls back to `0000`. |
 | `SESSION_SECRET` | Worker secret | HMAC key used to sign session cookies. Required in production; a throwaway key is used on localhost. |
 | `ENVIRONMENT` | `wrangler.jsonc` var | `production`. Localhost is treated as development regardless. |
-| `PHOTOS` | R2 binding | Bucket that holds both photos and `data/memories.json`. |
+| `PHOTOS` | R2 binding | Private bucket for photo bytes. |
+| `DB` | D1 binding | Database for memories and photo metadata (`footprints-db`). |
 
 Do not commit real secrets. `.dev.vars` is git-ignored; `.dev.vars.example` documents the local shape.
 
@@ -55,22 +57,25 @@ openssl rand -hex 32
 2. Click **New memory**.
 3. Drop up to 12 HEIC/HEIF/JPG/WebP files (25 MB each). EXIF date, GPS and camera model are read locally.
 4. Fill in the title, date and story. Pick coordinates from a photo's GPS chip, type them, or click the mini map.
-5. Click **Upload & save**. Photos stream privately to R2, then the entry is written to `data/memories.json`.
+5. Click **Upload & save**. Photos stream privately to R2, then the entry and its photo metadata are written to D1.
 
-Both partners share the same PIN and the same content. **Lock** clears the cookie and returns to the map. **Refresh** re-reads R2. Deleting a memory removes the entry; its uploaded photo objects stay in the bucket.
+Both partners share the same PIN and the same content. **Lock** clears the cookie and returns to the map. **Refresh** re-reads D1. Deleting a memory removes it and its photo metadata in one transaction; the uploaded R2 objects stay in the bucket, and `npm run db:orphans:check` can find the unreferenced files.
 
-### Editing the JSON directly
+### Database
 
-The admin page is the normal path, but the R2 object is plain JSON. You can download, edit, and re-upload it with Wrangler:
+Memories live in the `memories` and `memory_photos` tables in the `footprints-db` D1 database. Schema migrations are in `worker/migrations/`.
 
 ```bash
-npx wrangler r2 object get footprints-photos/data/memories.json --file=memories.json
-# edit memories.json, then:
-npx wrangler r2 object put footprints-photos/data/memories.json \
-  --file=memories.json --content-type="application/json"
+npm run db:migrate:local     # apply migrations to the local D1 database
+npm run db:migrate:remote    # apply migrations to production D1
+
+# Export a backup
+npx wrangler d1 export footprints-db --remote --output=backup/footprints.sql
 ```
 
-The running Worker reads the object on every `GET /api/memories`; there is no cache to bust.
+`GET /api/memories` reads D1 on every request; there is no cache to bust. Saving replaces one memory and all of its photo rows in a single D1 batch, so a failed save cannot leave a half-written memory.
+
+`npm run db:verify:remote` compares D1 against a JSON snapshot in `backup/memories.live.json`. `npm run db:orphans:check` reports R2 photos that no current D1 memory references; `npm run db:orphans:delete` removes only keys matching the app's photo-key format. Both orphan commands need `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with R2 read/write access, and they refuse to delete anything unless the D1 verification passes first. Delete runs only against the remote database; use `--force-local-delete` if you really mean to delete production objects based on local test rows.
 
 ### Memory schema
 
@@ -96,7 +101,7 @@ The running Worker reads the object on every `GET /api/memories`; there is no ca
 ]
 ```
 
-`id`, `title`, `date`, `category` and `coords` are required; invalid entries are dropped on read. Photos without a `src` are dropped. Entries are sorted chronologically by `date`.
+`id`, `title`, `date`, `category` and `coords` are required; entries are validated on save, and photos without a `src` are dropped. Entries are sorted chronologically by `date`.
 
 ### Photo paths
 
@@ -111,7 +116,8 @@ Uploaded keys match `photos/YYYY/MM/DD/<memory-slug>/<file-slug>-<random>.<ext>`
 Pushes to `main` trigger [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which can also be run manually:
 
 1. `npm ci` and `npm run build` (client + Worker).
-2. `wrangler deploy` through `cloudflare/wrangler-action`, with `APP_PIN_HASH` and `SESSION_SECRET` uploaded as Worker secrets.
+2. `wrangler d1 migrations apply footprints-db --remote` applies any pending schema migrations.
+3. `wrangler deploy` through `cloudflare/wrangler-action`, with `APP_PIN_HASH` and `SESSION_SECRET` uploaded as Worker secrets.
 
 One-time setup:
 
@@ -121,21 +127,28 @@ One-time setup:
    npx wrangler r2 bucket create footprints-photos
    ```
 
-2. Add these GitHub repository secrets:
+2. Create the D1 database (or change the name in `wrangler.jsonc`) and apply the schema:
+
+   ```bash
+   npx wrangler d1 create footprints-db
+   npm run db:migrate:remote
+   ```
+
+3. Add these GitHub repository secrets:
 
    | Secret | Value |
    | --- | --- |
-   | `CLOUDFLARE_API_TOKEN` | Token with Workers Scripts and R2 edit permissions. |
+   | `CLOUDFLARE_API_TOKEN` | Token with Workers Scripts, R2 edit, and D1 edit permissions. |
    | `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID. |
    | `APP_PIN_HASH` | SHA-256 hex of the shared PIN. |
    | `SESSION_SECRET` | Long random string. |
 
-3. Push to `main`.
+4. Push to `main`.
 
 Manual deploy:
 
 ```bash
-npm run deploy   # build, then wrangler deploy
+npm run deploy   # build, apply remote migrations, then wrangler deploy
 ```
 
 To set or rotate secrets directly:
@@ -151,11 +164,11 @@ npx wrangler secret put SESSION_SECRET
 
 This is meaningfully more private than the earlier static build, but it is still casual privacy for two people:
 
-- R2 is private. Memories and photos are only reachable through the Worker after a valid session cookie, so there are no public object URLs.
+- D1 and R2 are private. Memories and photos are only reachable through the Worker after a valid session cookie, so there are no public object URLs.
 - The PIN is checked server-side against `APP_PIN_HASH`; only the hash lives in the Worker secret store, never in the client bundle.
 - A 4-digit PIN is still a 10,000-value space. Unlock attempts are rate-limited to 10 per minute per IP, and the session cookie lasts at most 12 hours (and disappears when the browser closes).
 - Everyone with the PIN can read and edit everything. There are no per-person accounts or audit trail.
-- Content is not encrypted at rest beyond Cloudflare's storage. A Cloudflare account compromise exposes the bucket.
+- Content is not encrypted at rest beyond Cloudflare's storage. A Cloudflare account compromise exposes the database and bucket.
 - Session cookies are HMAC-signed, `HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS. Mutating routes also check the request `Origin`.
 
 ## Commands
@@ -167,7 +180,7 @@ npm run typecheck # tsc -b (client + Worker projects)
 npm run build     # tsc -b && vite build
 npm run lint      # oxlint
 npm run preview   # preview the built Worker locally
-npm run deploy    # build, then wrangler deploy
+npm run deploy    # build, apply remote migrations, then wrangler deploy
 ```
 
 ## Project layout
@@ -176,10 +189,9 @@ npm run deploy    # build, then wrangler deploy
 worker/
   index.ts              # Worker router: API, private media, assets
   auth.ts               # PIN verification, signed session cookie
-  memories.ts           # read/write data/memories.json in R2
+  memories.ts           # D1 read/write for memories and their photos
   photos.ts             # validate/stream uploads and private /media
   env.ts                # bindings and environment helpers
-  seed-memories.json    # first-run seed data
 shared/
   memory.ts             # shared types + runtime validation
 src/
