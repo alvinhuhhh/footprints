@@ -2,7 +2,7 @@ import * as L from 'leaflet'
 import { useEffect, useRef, useState } from 'react'
 import { copyText, downloadText } from '../lib/clipboard'
 import { CATEGORY_META, CATEGORY_ORDER } from '../lib/categories'
-import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../lib/config'
+import { MAP_ATTRIBUTION, MAP_TILE_URL, resolvePhotoSrc } from '../lib/config'
 import { readPhotoMetadata } from '../lib/exif'
 import { uploadPhoto, saveMemory } from '../lib/api'
 import {
@@ -16,7 +16,7 @@ import {
   toDateInputValue,
 } from '../lib/format'
 import { isHeicFile } from '../lib/heic'
-import type { Memory, MemoryCategory, PhotoMetadata } from '../types'
+import type { Memory, MemoryCategory, MemoryPhoto, PhotoMetadata } from '../types'
 import { PhotoImage } from './PhotoImage'
 import { Icon } from './icons'
 
@@ -36,12 +36,34 @@ interface DraftFile {
   caption: string
 }
 
+interface ExistingPhoto {
+  id: string
+  src: string
+  caption: string
+  takenAt?: string
+  gps?: [number, number]
+  camera?: string
+}
+
 interface MemoryComposerProps {
+  /** When provided, the composer edits this memory instead of creating a new one. */
+  memory?: Memory
   onClose: () => void
   onSaved: () => void
 }
 
 type UploadState = 'uploading' | 'done'
+
+function toExistingPhoto(photo: MemoryPhoto, index: number): ExistingPhoto {
+  return {
+    id: `existing-${index}`,
+    src: photo.src,
+    caption: photo.caption ?? '',
+    ...(photo.takenAt ? { takenAt: photo.takenAt } : {}),
+    ...(photo.gps ? { gps: photo.gps } : {}),
+    ...(photo.camera ? { camera: photo.camera } : {}),
+  }
+}
 
 let draftSequence = 0
 function nextDraftId(): string {
@@ -160,13 +182,21 @@ function LocationPicker({
   return <div className="draft-picker" ref={element} aria-label="Pick a place on the map" />
 }
 
-export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
-  const [title, setTitle] = useState('')
-  const [date, setDate] = useState('')
-  const [category, setCategory] = useState<MemoryCategory>('date')
-  const [story, setStory] = useState('')
-  const [latitude, setLatitude] = useState('')
-  const [longitude, setLongitude] = useState('')
+export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps) {
+  const isEditing = Boolean(memory)
+  const [title, setTitle] = useState(() => memory?.title ?? '')
+  const [date, setDate] = useState(() => memory?.date ?? '')
+  const [category, setCategory] = useState<MemoryCategory>(() => memory?.category ?? 'date')
+  const [story, setStory] = useState(() => memory?.story ?? '')
+  const [latitude, setLatitude] = useState(() =>
+    memory ? String(memory.coords[0]) : '',
+  )
+  const [longitude, setLongitude] = useState(() =>
+    memory ? String(memory.coords[1]) : '',
+  )
+  const [existingPhotos, setExistingPhotos] = useState<ExistingPhoto[]>(() =>
+    (memory?.photos ?? []).map(toExistingPhoto),
+  )
   const [files, setFiles] = useState<DraftFile[]>([])
   const [dragOver, setDragOver] = useState(false)
   const [fileError, setFileError] = useState('')
@@ -220,7 +250,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     const tooLarge = supported.filter((file) => file.size > MAX_FILE_BYTES)
     const accepted = supported.filter((file) => file.size <= MAX_FILE_BYTES)
     const unsupported = incoming.length - supported.length
-    const room = Math.max(0, MAX_FILES - files.length)
+    const room = Math.max(0, MAX_FILES - existingPhotos.length - files.length)
     const chosen = accepted.slice(0, room)
 
     const messages: string[] = []
@@ -295,6 +325,16 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     )
   }
 
+  function updateExistingCaption(id: string, caption: string) {
+    setExistingPhotos((current) =>
+      current.map((photo) => (photo.id === id ? { ...photo, caption } : photo)),
+    )
+  }
+
+  function removeExistingPhoto(id: string) {
+    setExistingPhotos((current) => current.filter((photo) => photo.id !== id))
+  }
+
   function pickPhotoGps(gps: [number, number]) {
     setLatitude(gps[0].toFixed(6))
     setLongitude(gps[1].toFixed(6))
@@ -305,18 +345,19 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     objectUrls.current.clear()
     setDraftId(crypto.randomUUID().replace(/-/g, '').slice(0, 8))
     setFiles([])
-    setTitle('')
-    setDate('')
-    setCategory('date')
-    setStory('')
-    setLatitude('')
-    setLongitude('')
+    setExistingPhotos((memory?.photos ?? []).map(toExistingPhoto))
+    setTitle(memory?.title ?? '')
+    setDate(memory?.date ?? '')
+    setCategory(memory?.category ?? 'date')
+    setStory(memory?.story ?? '')
+    setLatitude(memory ? String(memory.coords[0]) : '')
+    setLongitude(memory ? String(memory.coords[1]) : '')
     setFileError('')
     setPublishError('')
     setPublishStep('')
     setUploads({})
     setPublishing(false)
-    showToast('Cleared')
+    showToast(isEditing ? 'Changes discarded' : 'Cleared')
   }
 
   const latNumber = latitude.trim() === '' ? null : Number(latitude)
@@ -333,10 +374,13 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
 
   const keyFor = (draft: DraftFile) =>
     buildObjectKey(draft.file, date, title, draft.suffix)
-  const gpsPhotos = files.filter((draft) => draft.meta.gps)
+  const gpsLocations: [number, number][] = [
+    ...existingPhotos.flatMap((photo) => (photo.gps ? [photo.gps] : [])),
+    ...files.flatMap((draft) => (draft.meta.gps ? [draft.meta.gps] : [])),
+  ]
 
   const entry: Memory = {
-    id: `${slugify(title || 'memory')}-${date || 'undated'}-${draftId}`,
+    id: memory?.id ?? `${slugify(title || 'memory')}-${date || 'undated'}-${draftId}`,
     title: title.trim() || 'Untitled memory',
     date,
     category,
@@ -344,15 +388,23 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     story: story.trim(),
   }
 
-  if (files.length) {
-    entry.photos = files.map((draft) => ({
+  const entryPhotos = [
+    ...existingPhotos.map((photo) => ({
+      src: photo.src,
+      ...(photo.caption.trim() ? { caption: photo.caption.trim() } : {}),
+      ...(photo.takenAt ? { takenAt: photo.takenAt } : {}),
+      ...(photo.gps ? { gps: photo.gps } : {}),
+      ...(photo.camera ? { camera: photo.camera } : {}),
+    })),
+    ...files.map((draft) => ({
       src: keyFor(draft),
       ...(draft.caption.trim() ? { caption: draft.caption.trim() } : {}),
       ...(draft.meta.takenAt ? { takenAt: draft.meta.takenAt } : {}),
       ...(draft.meta.gps ? { gps: draft.meta.gps } : {}),
       ...(draft.meta.camera ? { camera: draft.meta.camera } : {}),
-    }))
-  }
+    })),
+  ]
+  if (entryPhotos.length) entry.photos = entryPhotos
 
   const entryJson = JSON.stringify(entry, null, 2)
   const issues: string[] = []
@@ -379,7 +431,9 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
 
     setPublishing(true)
     setPublishError('')
-    setPublishStep(files.length ? 'Uploading photos…' : 'Saving memory…')
+    setPublishStep(
+      files.length ? 'Uploading photos…' : isEditing ? 'Saving changes…' : 'Saving memory…',
+    )
 
     try {
       for (const draft of files) {
@@ -389,9 +443,9 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
         setUploads((current) => ({ ...current, [draft.id]: 'done' }))
       }
 
-      setPublishStep('Saving memory…')
+      setPublishStep(isEditing ? 'Saving changes…' : 'Saving memory…')
       await saveMemory(entry)
-      showToast('Memory saved')
+      showToast(isEditing ? 'Memory updated' : 'Memory saved')
       onSaved()
       onClose()
     } catch (error) {
@@ -401,7 +455,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     }
   }
 
-  const hasPhotos = files.length > 0
+  const hasPhotos = files.length > 0 || existingPhotos.length > 0
 
   return (
     <div
@@ -422,10 +476,11 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               <span className="dev-badge__dot" aria-hidden="true" />
               Admin studio
             </span>
-            <h2 id="dev-modal-title">Add a memory</h2>
+            <h2 id="dev-modal-title">{isEditing ? 'Edit memory' : 'Add a memory'}</h2>
             <p>
-              Add photos, pick the place, and tell the story. Everything stays private to the two
-              of you.
+              {isEditing
+                ? 'Update the story, swap photos, or move the pin. Everything stays private to the two of you.'
+                : 'Add photos, pick the place, and tell the story. Everything stays private to the two of you.'}
             </p>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Close composer">
@@ -501,7 +556,82 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                 </p>
               ) : null}
 
-              {hasPhotos ? (
+              {existingPhotos.length ? (
+                <div className="draft-photo-list">
+                  {existingPhotos.map((photo) => (
+                    <article className="draft-photo" key={photo.id}>
+                      <div className="draft-photo__thumb">
+                        <PhotoImage
+                          src={resolvePhotoSrc(photo.src)}
+                          alt={photo.caption || title || 'Saved memory photo'}
+                          eager
+                        />
+                        <span className="draft-photo__type">
+                          {fileExtension(photo.src).toUpperCase() || 'IMG'}
+                        </span>
+                      </div>
+
+                      <div className="draft-photo__body">
+                        <div className="draft-photo__name">
+                          <strong>Saved photo</strong>
+                          <span>Already uploaded</span>
+                        </div>
+
+                        <div className="draft-photo__meta">
+                          {photo.takenAt ? (
+                            <span>
+                              <Icon name="clock" size={12} />
+                              {formatTimestamp(photo.takenAt)}
+                            </span>
+                          ) : null}
+                          {photo.camera ? (
+                            <span>
+                              <Icon name="camera" size={12} />
+                              {photo.camera}
+                            </span>
+                          ) : null}
+                          {photo.gps ? (
+                            <button
+                              type="button"
+                              className="draft-photo__gps"
+                              onClick={() => pickPhotoGps(photo.gps!)}
+                              title="Use this place for the memory"
+                            >
+                              <Icon name="mapPin" size={12} />
+                              {formatCoord(photo.gps, 4)}
+                            </button>
+                          ) : null}
+                          {!photo.takenAt && !photo.camera && !photo.gps ? (
+                            <span className="draft-photo__noexif">No photo details saved</span>
+                          ) : null}
+                        </div>
+
+                        <input
+                          className="text-input text-input--small"
+                          type="text"
+                          value={photo.caption}
+                          onChange={(event) => updateExistingCaption(photo.id, event.target.value)}
+                          placeholder="Caption (optional)"
+                          aria-label="Caption for saved photo"
+                        />
+
+                        <div className="draft-photo__actions">
+                          <button
+                            className="icon-button icon-button--mini icon-button--danger"
+                            type="button"
+                            onClick={() => removeExistingPhoto(photo.id)}
+                            aria-label="Remove saved photo"
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : null}
+
+              {files.length ? (
                 <div className="draft-photo-list">
                   {files.map((draft) => {
                     return (
@@ -597,12 +727,12 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                     )
                   })}
                 </div>
-              ) : (
+              ) : !hasPhotos ? (
                 <p className="draft-empty">
                   <Icon name="image" size={15} />
                   No photos attached yet — you can still author a text-only memory.
                 </p>
-              )}
+              ) : null}
             </section>
 
             <section className="draft-section" aria-labelledby="draft-details-title">
@@ -692,8 +822,8 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                   <button
                     type="button"
                     className="soft-button"
-                    disabled={!gpsPhotos.length}
-                    onClick={() => gpsPhotos[0] && pickPhotoGps(gpsPhotos[0].meta.gps!)}
+                    disabled={!gpsLocations.length}
+                    onClick={() => gpsLocations[0] && pickPhotoGps(gpsLocations[0])}
                   >
                     <Icon name="mapPin" size={14} />
                     Use photo location
@@ -734,8 +864,10 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
             <div className="json-panel">
               <div className="json-panel__head">
                 <div>
-                  <span className="json-panel__eyebrow">Ready to publish</span>
-                  <h3>Save this memory</h3>
+                  <span className="json-panel__eyebrow">
+                    {isEditing ? 'Ready to update' : 'Ready to publish'}
+                  </span>
+                  <h3>{isEditing ? 'Save changes' : 'Save this memory'}</h3>
                 </div>
                 <span className={`json-panel__status ${ready ? 'is-ready' : ''}`}>
                   {ready ? 'Ready' : 'Needs details'}
@@ -761,7 +893,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               <dl className="publish-facts">
                 <div>
                   <dt>Photos</dt>
-                  <dd>{files.length}</dd>
+                  <dd>{existingPhotos.length + files.length}</dd>
                 </div>
                 <div>
                   <dt>Upload size</dt>
@@ -822,7 +954,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                   ) : (
                     <Icon name="upload" size={15} />
                   )}
-                  {publishing ? 'Saving…' : 'Upload & save'}
+                  {publishing ? 'Saving…' : isEditing ? 'Save changes' : 'Upload & save'}
                 </button>
                 <button
                   type="button"
@@ -878,7 +1010,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               ) : (
                 <Icon name="upload" size={15} />
               )}
-              {publishing ? 'Saving…' : 'Upload & save'}
+              {publishing ? 'Saving…' : isEditing ? 'Save changes' : 'Upload & save'}
             </button>
           </div>
         </footer>

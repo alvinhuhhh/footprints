@@ -42,8 +42,8 @@ src/
   types.ts                 # Re-exports shared types
   components/
     PasscodeGate.tsx       # Server-backed PIN screen
-    AdminPage.tsx          # /admin studio: list, refresh, delete
-    MemoryComposer.tsx     # Photo drop, EXIF, map picker, publish
+    AdminPage.tsx          # /admin studio: list, add, edit, delete
+    MemoryComposer.tsx     # Create/edit form: photo drop, EXIF, map picker
     MemoryMap.tsx          # Leaflet map, markers, filters, vertical timeline
     MemoryDrawer.tsx       # Selected memory detail panel
     MemoryPhotoCard.tsx    # Photo frame + metadata rows
@@ -78,7 +78,7 @@ vite.config.ts
 | `GET /api/auth/session` | none | `{ unlocked, configured }`; used on app load. |
 | `POST /api/auth/lock` | none | Clears the cookie. |
 | `GET /api/memories` | session | Returns the whole sorted memory array, joined from D1. |
-| `POST /api/memories` | session + same-origin | Validates one entry and upserts it plus its photo rows in one D1 batch. |
+| `POST /api/memories` | session + same-origin | Validates one entry and upserts it, replacing its photo rows, in one D1 batch. Used for both create and edit. |
 | `DELETE /api/memories/:id` | session + same-origin | Removes the memory and its photo rows; R2 objects stay. |
 | `POST /api/photos` | session + same-origin | Streams a raw image body to R2 using `X-Object-Key`. |
 | `DELETE /api/photos/:key` | session + same-origin | Deletes an R2 object. Not exposed in the admin UI. |
@@ -120,8 +120,8 @@ Sessions are stateless: the Worker does not store a session list, so changing `S
    - Any other string becomes `/media/<key>`.
 4. `/media/<key>` requires a session and streams the R2 object. The same route is used by `<img>` rendering, EXIF reads, and HEIC conversion, so no cross-origin CORS rule is needed.
 5. `/api/memories` reads the `memories` and `memory_photos` tables on each request and joins them in the Worker. Photo rows are ordered by `position`.
-6. Saving validates one entry, upserts the `memories` row, replaces all of that memory's `memory_photos` rows, and returns the new memory count — all in one D1 batch, so a failure cannot leave a half-written memory.
-7. Admin deletes remove the memory and its photo rows in one batch. R2 photo objects are left behind intentionally; `npm run db:orphans:check` reports unreferenced files.
+6. Saving validates one entry, upserts the `memories` row, replaces all of that memory's `memory_photos` rows, and returns the new memory count — all in one D1 batch, so a failure cannot leave a half-written memory. Creating and editing use this same path: the composer keeps the original id when editing, so the upsert overwrites the row and its ordered photo set.
+7. Admin deletes remove the memory and its photo rows in one batch. Editing can also drop individual saved photo rows. R2 photo objects are left behind intentionally in both cases; `npm run db:orphans:check` reports unreferenced files.
 
 ### Upload pipeline
 
@@ -146,6 +146,8 @@ The admin UI uploads HEIC/HEIF files as-is. `PhotoImage` detects them and conver
 ## Client structure
 
 There is no router. `App` checks `window.location.pathname` once: paths ending in `/admin` render `AdminPage`, everything else renders the map. `wrangler.jsonc`'s SPA fallback serves `index.html` for `/admin`.
+
+`AdminPage` lists the published memories with Refresh, Edit and Delete actions. Edit passes the selected `Memory` to `MemoryComposer`, which pre-fills every field plus the saved photo list; a `key` of `memory.id` (or `new`) remounts the composer for each target. Saving keeps the original id, so the upsert replaces that memory's row set rather than creating a duplicate.
 
 `lib/api.ts` centralizes fetches:
 

@@ -13,6 +13,7 @@ export function AdminPage() {
   const [memories, setMemories] = useState<Memory[] | null>(null)
   const [error, setError] = useState('')
   const [composerOpen, setComposerOpen] = useState(false)
+  const [editing, setEditing] = useState<Memory | null>(null)
   const [deleting, setDeleting] = useState('')
 
   async function load() {
@@ -101,7 +102,14 @@ export function AdminPage() {
             as the map reloads.
           </p>
         </div>
-        <button className="primary-button" type="button" onClick={() => setComposerOpen(true)}>
+        <button
+          className="primary-button"
+          type="button"
+          onClick={() => {
+            setEditing(null)
+            setComposerOpen(true)
+          }}
+        >
           <Icon name="plus" size={16} />
           New memory
         </button>
@@ -176,14 +184,27 @@ export function AdminPage() {
                     </div>
                   </div>
 
-                  <button
-                    className="icon-button icon-button--danger"
-                    type="button"
-                    onClick={() => void remove(memory)}
-                    disabled={deleting === memory.id}
-                    aria-label={`Delete ${memory.title}`}>
-                    <Icon name="trash" size={15} />
-                  </button>
+                  <div className="admin-memory__actions">
+                    <button
+                      className="icon-button icon-button--soft"
+                      type="button"
+                      onClick={() => {
+                        setEditing(memory)
+                        setComposerOpen(true)
+                      }}
+                      aria-label={`Edit ${memory.title}`}
+                      title="Edit memory">
+                      <Icon name="pencil" size={15} />
+                    </button>
+                    <button
+                      className="icon-button icon-button--danger"
+                      type="button"
+                      onClick={() => void remove(memory)}
+                      disabled={deleting === memory.id}
+                      aria-label={`Delete ${memory.title}`}>
+                      <Icon name="trash" size={15} />
+                    </button>
+                  </div>
                 </article>
               )
             })}
@@ -198,9 +219,15 @@ export function AdminPage() {
 
       {composerOpen ? (
         <MemoryComposer
-          onClose={() => setComposerOpen(false)}
+          key={editing?.id ?? 'new'}
+          memory={editing ?? undefined}
+          onClose={() => {
+            setComposerOpen(false)
+            setEditing(null)
+          }}
           onSaved={() => {
             setComposerOpen(false)
+            setEditing(null)
             setError('')
             void load()
           }}

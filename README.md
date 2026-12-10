@@ -9,7 +9,7 @@ Footprints is a **single full-stack Cloudflare Worker**: it serves the React app
 - **Server-side 4-digit PIN gate** — the PIN hash never ships to the browser. A successful unlock sets an HMAC-signed, `HttpOnly`, `SameSite=Strict` session cookie with no `Max-Age`, so closing the browser asks for the PIN again. Login attempts are rate-limited.
 - **Private D1 + R2 storage** — memories and photo metadata live in D1; photo bytes live under `photos/YYYY/MM/DD/<slug>/…` in a private R2 bucket. The bucket needs no public URL or CORS rules.
 - **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
-- **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
+- **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Any published memory can be reopened to edit its story, captions, place or photos. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
 - **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a scrollable top-to-bottom chronological timeline.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback.
 - **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic2any` automatically.
@@ -59,7 +59,9 @@ openssl rand -hex 32
 4. Fill in the title, date and story. Pick coordinates from a photo's GPS chip, type them, or click the mini map.
 5. Click **Upload & save**. Photos stream privately to R2, then the entry and its photo metadata are written to D1.
 
-Both partners share the same PIN and the same content. **Lock** clears the cookie and returns to the map. **Refresh** re-reads D1. Deleting a memory removes it and its photo metadata in one transaction; the uploaded R2 objects stay in the bucket, and `npm run db:orphans:check` can find the unreferenced files.
+To edit, click the pencil button on a published memory. The composer reopens pre-filled with its title, date, category, story, coordinates and saved photos. Captions and photo GPS chips stay editable, saved photos can be removed, and new ones can be added; **Save changes** writes under the original memory id, so the same upsert replaces the memory's whole photo row set; **Reset** discards unsaved edits.
+
+Both partners share the same PIN and the same content. **Lock** clears the cookie and returns to the map. **Refresh** re-reads D1. Deleting a memory removes it and its photo metadata in one transaction, and removing a saved photo while editing drops that photo row too; in both cases the uploaded R2 objects stay in the bucket, and `npm run db:orphans:check` can find the unreferenced files.
 
 ### Database
 
@@ -73,7 +75,7 @@ npm run db:migrate:remote    # apply migrations to production D1
 npx wrangler d1 export footprints-db --remote --output=backup/footprints.sql
 ```
 
-`GET /api/memories` reads D1 on every request; there is no cache to bust. Saving replaces one memory and all of its photo rows in a single D1 batch, so a failed save cannot leave a half-written memory.
+`GET /api/memories` reads D1 on every request; there is no cache to bust. Saving — new or edited — replaces one memory and all of its photo rows in a single D1 batch, so a failed save cannot leave a half-written memory.
 
 `npm run db:verify:remote` compares D1 against a JSON snapshot in `backup/memories.live.json`. `npm run db:orphans:check` reports R2 photos that no current D1 memory references; `npm run db:orphans:delete` removes only keys matching the app's photo-key format. Both orphan commands need `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with R2 read/write access, and they refuse to delete anything unless the D1 verification passes first. Delete runs only against the remote database; use `--force-local-delete` if you really mean to delete production objects based on local test rows.
 
@@ -198,8 +200,8 @@ src/
   App.tsx               # map shell, /admin switch, data loading
   components/
     PasscodeGate.tsx    # PIN screen backed by the Worker session
-    AdminPage.tsx       # /admin studio and memory list
-    MemoryComposer.tsx  # photo drop, EXIF, map picker, publish
+    AdminPage.tsx       # /admin studio: list, add, edit, delete
+    MemoryComposer.tsx  # create/edit form: photo drop, EXIF, map picker
     MemoryMap.tsx       # Leaflet map, markers, filters, vertical timeline
     MemoryDrawer.tsx    # bottom sheet / side drawer
     MemoryPhotoCard.tsx # photo + EXIF details
