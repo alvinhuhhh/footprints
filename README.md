@@ -10,7 +10,7 @@ Footprints is a **single full-stack Cloudflare Worker**: it serves the React app
 - **Private R2 storage** — memories live at the R2 key `data/memories.json`; photos live under `photos/YYYY/MM/DD/<slug>/…`. The bucket needs no public URL or CORS rules.
 - **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
 - **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Uploads stream straight to R2; the memory is written to the shared JSON file.
-- **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a chronological timeline.
+- **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a scrollable top-to-bottom chronological timeline.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback.
 - **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic2any` automatically.
 
@@ -188,7 +188,7 @@ src/
     PasscodeGate.tsx    # PIN screen backed by the Worker session
     AdminPage.tsx       # /admin studio and memory list
     MemoryComposer.tsx  # photo drop, EXIF, map picker, publish
-    MemoryMap.tsx       # Leaflet map, markers, filters, timeline
+    MemoryMap.tsx       # Leaflet map, markers, filters, vertical timeline
     MemoryDrawer.tsx    # bottom sheet / side drawer
     MemoryPhotoCard.tsx # photo + EXIF details
     PhotoImage.tsx      # HEIC-aware image renderer

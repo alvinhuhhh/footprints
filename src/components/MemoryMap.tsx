@@ -25,8 +25,6 @@ interface MemoryMapProps {
   onClearSelection: () => void
   onPrev: () => void
   onNext: () => void
-  hasPrev: boolean
-  hasNext: boolean
 }
 
 function escapeHtml(value: string): string {
@@ -50,18 +48,28 @@ function boundsFor(memories: Memory[]): L.LatLngBounds {
   return bounds
 }
 
+const TIMELINE_BREAKPOINT = 1200
+
+function timelineIsVisible(drawerOpen: boolean): boolean {
+  return !drawerOpen || window.innerWidth >= TIMELINE_BREAKPOINT
+}
+
 function fitPadding(drawerOpen: boolean): L.FitBoundsOptions {
   const desktop = window.matchMedia('(min-width: 900px)').matches
   if (desktop) {
+    // Leave room for the vertical timeline on the left and the drawer on the right.
     return {
-      paddingTopLeft: [90, 120],
-      paddingBottomRight: [drawerOpen ? 470 : 120, 130],
+      paddingTopLeft: [timelineIsVisible(drawerOpen) ? 400 : 90, 126],
+      paddingBottomRight: [drawerOpen ? 470 : 90, 90],
       maxZoom: 12,
     }
   }
+
+  // The timeline becomes a bottom card on phones.
+  const timelineHeight = Math.min(window.innerHeight * 0.44, 390) + 28
   return {
-    paddingTopLeft: [36, 132],
-    paddingBottomRight: [36, 190],
+    paddingTopLeft: [34, 132],
+    paddingBottomRight: [34, timelineHeight],
     maxZoom: 11,
   }
 }
@@ -95,7 +103,26 @@ function fitMemories(
 function focusOffset(drawerOpen: boolean): { x: number; y: number } {
   if (!drawerOpen) return { x: 0, y: 0 }
   const desktop = window.matchMedia('(min-width: 900px)').matches
-  return desktop ? { x: 214, y: 0 } : { x: 0, y: 220 }
+  if (!desktop) return { x: 0, y: 220 }
+  // When the timeline is visible it and the drawer roughly balance each other
+  // out, so the selected pin can sit near the centre of the remaining map.
+  return { x: timelineIsVisible(drawerOpen) ? 22 : 214, y: 0 }
+}
+
+interface TimelineGroup {
+  year: string
+  memories: Memory[]
+}
+
+function groupByYear(memories: Memory[]): TimelineGroup[] {
+  const groups: TimelineGroup[] = []
+  for (const memory of memories) {
+    const year = memory.date.slice(0, 4) || 'Unknown'
+    const last = groups[groups.length - 1]
+    if (last && last.year === year) last.memories.push(memory)
+    else groups.push({ year, memories: [memory] })
+  }
+  return groups
 }
 
 export function MemoryMap({
@@ -111,8 +138,6 @@ export function MemoryMap({
   onClearSelection,
   onPrev,
   onNext,
-  hasPrev,
-  hasNext,
 }: MemoryMapProps) {
   const mapElement = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
@@ -288,18 +313,25 @@ export function MemoryMap({
   const selectedIndex = selectedMemory
     ? memories.findIndex((memory) => memory.id === selectedMemory.id)
     : -1
+  const timelineGroups = groupByYear(memories)
 
-  // Keep the active timeline chip in view.
+  // Keep the active timeline card in view as the selection moves.
   useEffect(() => {
     if (selectedIndex < 0) return
     const track = timelineTrack.current
     const active = track?.querySelector<HTMLElement>('.timeline__item.is-active')
     if (!track || !active) return
 
-    track.scrollTo({
-      left: active.offsetLeft - track.clientWidth / 2 + active.clientWidth / 2,
-      behavior: 'smooth',
-    })
+    const trackRect = track.getBoundingClientRect()
+    const activeRect = active.getBoundingClientRect()
+    const targetTop =
+      track.scrollTop +
+      activeRect.top -
+      trackRect.top -
+      track.clientHeight / 2 +
+      activeRect.height / 2
+
+    track.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
   }, [selectedIndex])
 
   function filterCount(id: CategoryFilter): number {
@@ -400,7 +432,7 @@ export function MemoryMap({
           </span>
           <div>
             <strong>Nothing pinned here yet</strong>
-            <p>Try another category, or add a memory in dev mode.</p>
+            <p>Try another category, or add a new memory.</p>
           </div>
           {filter !== 'all' ? (
             <button type="button" className="text-link" onClick={() => onFilterChange('all')}>
@@ -415,57 +447,74 @@ export function MemoryMap({
         aria-label="Chronological memory timeline"
       >
         <div className="timeline__top">
-          <span className="timeline__eyebrow">
-            <Icon name="clock" size={13} />
-            Our timeline
-          </span>
-          <div className="timeline__nav">
-            <span className="timeline__progress">
-              {selectedIndex >= 0
-                ? `${selectedIndex + 1} / ${memories.length}`
-                : `${memories.length} ${memories.length === 1 ? 'moment' : 'moments'}`}
+          <div className="timeline__heading">
+            <span className="timeline__eyebrow">
+              <Icon name="clock" size={13} />
+              Our timeline
             </span>
-            <button
-              type="button"
-              onClick={onPrev}
-              disabled={!hasPrev}
-              aria-label="Previous memory"
-            >
-              <Icon name="chevronLeft" size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={onNext}
-              disabled={!hasNext}
-              aria-label="Next memory"
-            >
-              <Icon name="chevronRight" size={15} />
-            </button>
+            <span className="timeline__sub">
+              {memories.length
+                ? `${memories.length} ${memories.length === 1 ? 'moment' : 'moments'}${
+                    yearRange ? ` · ${yearRange}` : ''
+                  }`
+                : 'No moments in this view'}
+            </span>
           </div>
+          {selectedIndex >= 0 ? (
+            <span className="timeline__progress">
+              {String(selectedIndex + 1).padStart(2, '0')} /{' '}
+              {String(memories.length).padStart(2, '0')}
+            </span>
+          ) : null}
         </div>
 
         <div className="timeline__track" ref={timelineTrack}>
-          {memories.map((memory) => {
-            const meta = categoryMeta(memory.category)
-            const active = selectedMemory?.id === memory.id
-            return (
-              <button
-                key={memory.id}
-                type="button"
-                className={`timeline__item ${active ? 'is-active' : ''}`}
-                style={categoryStyle(meta.color, meta.soft)}
-                onClick={() => onSelect(memory.id)}
-                aria-current={active ? 'true' : undefined}
-                title={`${memory.title} · ${formatMemoryDate(memory.date)}`}
-              >
-                <span className="timeline__dot" aria-hidden="true" />
-                <span className="timeline__text">
-                  <strong>{formatMonth(memory.date)}</strong>
-                  <span>{memory.title}</span>
-                </span>
-              </button>
-            )
-          })}
+          {timelineGroups.length ? (
+            timelineGroups.map((group) => (
+              <div className="timeline__group" key={group.year}>
+                <span className="timeline__year">{group.year}</span>
+                {group.memories.map((memory) => {
+                  const meta = categoryMeta(memory.category)
+                  const active = selectedMemory?.id === memory.id
+                  const photoCount = memory.photos?.length ?? 0
+                  return (
+                    <button
+                      key={memory.id}
+                      type="button"
+                      className={`timeline__item ${active ? 'is-active' : ''}`}
+                      style={categoryStyle(meta.color, meta.soft)}
+                      onClick={() => onSelect(memory.id)}
+                      aria-current={active ? 'true' : undefined}
+                      title={`${memory.title} · ${formatMemoryDate(memory.date)}`}
+                    >
+                      <span className="timeline__dot" aria-hidden="true" />
+                      <span className="timeline__mark" aria-hidden="true">
+                        <Icon name={meta.icon} size={15} />
+                      </span>
+                      <span className="timeline__text">
+                        <span className="timeline__kicker">
+                          {formatMonth(memory.date)} · {meta.label}
+                        </span>
+                        <strong>{memory.title}</strong>
+                        {photoCount ? (
+                          <span className="timeline__meta">
+                            <Icon name="image" size={11} />
+                            {photoCount} {photoCount === 1 ? 'photo' : 'photos'}
+                          </span>
+                        ) : null}
+                      </span>
+                      <Icon className="timeline__chevron" name="chevronRight" size={13} />
+                    </button>
+                  )
+                })}
+              </div>
+            ))
+          ) : (
+            <p className="timeline__empty">
+              <Icon name="compass" size={18} />
+              Try another category to see its moments.
+            </p>
+          )}
         </div>
       </section>
     </div>

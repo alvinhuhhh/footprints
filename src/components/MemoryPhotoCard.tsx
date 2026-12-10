@@ -57,7 +57,7 @@ export function MemoryPhotoCard({ photo, index }: MemoryPhotoCardProps) {
       <figcaption className="photo-card__body">
         {photo.caption ? <p className="photo-card__caption">{photo.caption}</p> : null}
 
-        <dl className="photo-meta" aria-label="Photo metadata">
+        <dl className="photo-meta" aria-label="Photo details">
           {takenAt ? (
             <div className="photo-meta__row">
               <dt>
@@ -100,7 +100,7 @@ export function MemoryPhotoCard({ photo, index }: MemoryPhotoCardProps) {
         </dl>
 
         {!hasExif && inspected ? (
-          <p className="photo-meta__empty">No embedded EXIF metadata in this photo.</p>
+          <p className="photo-meta__empty">No extra details in this photo.</p>
         ) : null}
       </figcaption>
     </figure>

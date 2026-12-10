@@ -32,7 +32,7 @@ export function PasscodeGate({ children }: PasscodeGateProps) {
     function onUnauthorized() {
       setPhase('locked')
       setPin('')
-      setError('Your session ended. Enter the PIN to open the map again.')
+      setError('You have been away for a while. Enter the PIN to open the map again.')
     }
 
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
@@ -105,7 +105,7 @@ export function PasscodeGate({ children }: PasscodeGateProps) {
             Footprints
           </h1>
           <p className="gate__subtitle">
-            <span className="spinner" aria-hidden="true" /> Checking your session…
+            <span className="spinner" aria-hidden="true" /> Opening your little atlas…
           </p>
         </section>
       </main>
@@ -189,7 +189,7 @@ export function PasscodeGate({ children }: PasscodeGateProps) {
             ) : (
               <p id="pin-help" className="gate__hint">
                 {IS_DEV
-                  ? 'Dev mode is unlocked with 0000.'
+                  ? 'Local preview PIN: 0000.'
                   : 'Four digits, just between us.'}
               </p>
             )}

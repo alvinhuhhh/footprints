@@ -157,7 +157,7 @@ function LocationPicker({
     instance.flyTo(next, Math.max(instance.getZoom(), 10), { duration: 0.7 })
   }, [positionLat, positionLng])
 
-  return <div className="draft-picker" ref={element} aria-label="Click the map to pick coordinates" />
+  return <div className="draft-picker" ref={element} aria-label="Pick a place on the map" />
 }
 
 export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
@@ -226,7 +226,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     const messages: string[] = []
     if (unsupported > 0) {
       messages.push(
-        `${unsupported} file${unsupported === 1 ? '' : 's'} skipped. Use HEIC, HEIF, JPG, JPEG, or WebP.`,
+        `${unsupported} file${unsupported === 1 ? '' : 's'} skipped. Use JPG, HEIC, or WebP.`,
       )
     }
     if (tooLarge.length > 0) {
@@ -316,7 +316,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
     setPublishStep('')
     setUploads({})
     setPublishing(false)
-    showToast('Draft cleared')
+    showToast('Cleared')
   }
 
   const latNumber = latitude.trim() === '' ? null : Number(latitude)
@@ -358,20 +358,20 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
   const issues: string[] = []
   if (!title.trim()) issues.push('Add a title.')
   if (!date) issues.push('Pick the memory date.')
-  if (!coordsValid) issues.push('Set latitude + longitude, tap the map, or use photo GPS.')
+  if (!coordsValid) issues.push('Pick the place on the map, or use the photo location.')
   const ready = issues.length === 0
   const totalBytes = files.reduce((sum, draft) => sum + draft.file.size, 0)
 
   async function copyJson() {
     if (!ready) return
     const ok = await copyText(entryJson)
-    showToast(ok ? 'JSON copied' : 'Could not copy automatically')
+    showToast(ok ? 'Details copied' : 'Could not copy automatically')
   }
 
   function downloadJson() {
     if (!ready) return
     downloadText(`memory-${slugify(title || 'draft')}.json`, `${entryJson}\n`)
-    showToast('JSON entry downloaded')
+    showToast('File downloaded')
   }
 
   async function publish() {
@@ -424,8 +424,8 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
             </span>
             <h2 id="dev-modal-title">Add a memory</h2>
             <p>
-              Drop photos, pull EXIF locally, pick the spot, then publish. Photos upload privately
-              through the Worker to R2.
+              Add photos, pick the place, and tell the story. Everything stays private to the two
+              of you.
             </p>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Close composer">
@@ -440,7 +440,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                 <span className="draft-step">01</span>
                 <div>
                   <h3 id="draft-photos-title">Drop the photographs</h3>
-                  <p>HEIC, HEIF, JPG, JPEG, or WebP. Up to {MAX_FILES} per memory.</p>
+                  <p>JPG, HEIC, or WebP — up to {MAX_FILES} per memory.</p>
                 </div>
               </div>
 
@@ -478,7 +478,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                 </span>
                 <strong>Drop photos here</strong>
                 <span>or click to choose files</span>
-                <small>HEIC, HEIF, JPG, and WebP up to 25 MB each. EXIF is read on-device.</small>
+                <small>JPG, HEIC, or WebP up to 25 MB each. Date and place are read from the photo automatically.</small>
               </div>
 
               <input
@@ -487,7 +487,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                 type="file"
                 accept={ACCEPT_ATTRIBUTE}
                 multiple
-                aria-label="Choose photos for the memory draft"
+                aria-label="Choose photos for this memory"
                 onChange={(event) => {
                   if (event.target.files) addFiles(event.target.files)
                   event.target.value = ''
@@ -504,7 +504,6 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               {hasPhotos ? (
                 <div className="draft-photo-list">
                   {files.map((draft) => {
-                    const key = keyFor(draft)
                     return (
                       <article className="draft-photo" key={draft.id}>
                         <div className="draft-photo__thumb">
@@ -531,7 +530,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                           {draft.parsing ? (
                             <p className="draft-photo__parsing">
                               <span className="spinner" aria-hidden="true" />
-                              Reading EXIF…
+                              Reading photo details…
                             </p>
                           ) : (
                             <div className="draft-photo__meta">
@@ -552,14 +551,14 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                                   type="button"
                                   className="draft-photo__gps"
                                   onClick={() => pickPhotoGps(draft.meta.gps!)}
-                                  title="Use these coordinates for the memory"
+                                  title="Use this place for the memory"
                                 >
                                   <Icon name="mapPin" size={12} />
                                   {formatCoord(draft.meta.gps, 4)}
                                 </button>
                               ) : null}
                               {!draft.meta.takenAt && !draft.meta.camera && !draft.meta.gps ? (
-                                <span className="draft-photo__noexif">No EXIF found</span>
+                                <span className="draft-photo__noexif">No photo details found</span>
                               ) : null}
                             </div>
                           )}
@@ -573,15 +572,14 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                             aria-label={`Caption for ${draft.file.name}`}
                           />
 
-                          <div className="draft-photo__key">
-                            <code title={key}>{key}</code>
+                          <div className="draft-photo__actions">
                             {uploads[draft.id] === 'uploading' ? (
                               <span className="draft-photo__upload">
                                 <span className="spinner" aria-hidden="true" />
                               </span>
                             ) : null}
                             {uploads[draft.id] === 'done' ? (
-                              <span className="draft-photo__uploaded" title="Uploaded to R2">
+                              <span className="draft-photo__uploaded" title="Uploaded">
                                 <Icon name="check" size={13} />
                               </span>
                             ) : null}
@@ -612,7 +610,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                 <span className="draft-step">02</span>
                 <div>
                   <h3 id="draft-details-title">Fill in the memory</h3>
-                  <p>These fields map directly to the Memory type.</p>
+                  <p>The little details that make it yours.</p>
                 </div>
               </div>
 
@@ -698,7 +696,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                     onClick={() => gpsPhotos[0] && pickPhotoGps(gpsPhotos[0].meta.gps!)}
                   >
                     <Icon name="mapPin" size={14} />
-                    Use first photo GPS
+                    Use photo location
                   </button>
                   {coordsValid ? (
                     <span className="coords-row__ok">
@@ -718,7 +716,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                   {pickerPosition ? (
                     <span className="picker-shell__coords">{formatCoord(pickerPosition, 5)}</span>
                   ) : (
-                    <span className="picker-shell__coords">No coordinates yet</span>
+                    <span className="picker-shell__coords">No place picked yet</span>
                   )}
                 </div>
                 <LocationPicker
@@ -737,7 +735,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               <div className="json-panel__head">
                 <div>
                   <span className="json-panel__eyebrow">Ready to publish</span>
-                  <h3>Save to R2</h3>
+                  <h3>Save this memory</h3>
                 </div>
                 <span className={`json-panel__status ${ready ? 'is-ready' : ''}`}>
                   {ready ? 'Ready' : 'Needs details'}
@@ -756,7 +754,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               ) : (
                 <p className="json-panel__hint">
                   <Icon name="check" size={13} />
-                  This will upload the photos and save the memory entry.
+                  Your photos and story will appear on the map.
                 </p>
               )}
 
@@ -824,7 +822,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                   ) : (
                     <Icon name="upload" size={15} />
                   )}
-                  {publishing ? 'Publishing' : 'Upload & save'}
+                  {publishing ? 'Saving…' : 'Upload & save'}
                 </button>
                 <button
                   type="button"
@@ -833,7 +831,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
                   disabled={!ready || publishing}
                 >
                   <Icon name="copy" size={15} />
-                  Copy JSON
+                  Copy details
                 </button>
                 <button
                   type="button"
@@ -854,7 +852,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
 
             <button type="button" className="danger-link" onClick={resetDraft}>
               <Icon name="refresh" size={13} />
-              Clear this draft
+              Start over
             </button>
           </aside>
         </div>
@@ -880,7 +878,7 @@ export function MemoryComposer({ onClose, onSaved }: MemoryComposerProps) {
               ) : (
                 <Icon name="upload" size={15} />
               )}
-              {publishing ? 'Publishing' : 'Upload & save'}
+              {publishing ? 'Saving…' : 'Upload & save'}
             </button>
           </div>
         </footer>

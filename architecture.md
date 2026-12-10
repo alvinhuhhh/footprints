@@ -44,7 +44,7 @@ src/
     PasscodeGate.tsx       # Server-backed PIN screen
     AdminPage.tsx          # /admin studio: list, refresh, delete
     MemoryComposer.tsx     # Photo drop, EXIF, map picker, publish
-    MemoryMap.tsx          # Leaflet map, markers, filters, timeline
+    MemoryMap.tsx          # Leaflet map, markers, filters, vertical timeline
     MemoryDrawer.tsx       # Selected memory detail panel
     MemoryPhotoCard.tsx    # Photo frame + metadata rows
     PhotoImage.tsx         # <img> with HEIC fallback

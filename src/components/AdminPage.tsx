@@ -44,7 +44,7 @@ export function AdminPage() {
 
   async function remove(memory: Memory) {
     const confirmed = window.confirm(
-      `Delete “${memory.title}”? The memory entry is removed; uploaded photos stay in R2.`,
+      `Delete “${memory.title}”? It will disappear from the map.`,
     )
     if (!confirmed) return
 
@@ -97,8 +97,8 @@ export function AdminPage() {
           <p className="eyebrow">A quieter corner</p>
           <h1>Add a memory</h1>
           <p>
-            Photos upload privately through the Worker and land in R2. Memories are saved to the
-            shared R2 JSON file, so both of you see them as soon as the map reloads.
+            Add photos, pick the place, and write the story. Both of you see the new memory as soon
+            as the map reloads.
           </p>
         </div>
         <button className="primary-button" type="button" onClick={() => setComposerOpen(true)}>
@@ -136,7 +136,7 @@ export function AdminPage() {
         {memories === null ? (
           <p className="admin-empty">
             <span className="spinner" aria-hidden="true" />
-            Reading memories from R2…
+            Gathering your memories…
           </p>
         ) : sorted.length ? (
           <div className="admin-memories">

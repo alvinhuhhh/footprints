@@ -48,7 +48,7 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
         Try again
       </button>
       <p className="app-gate__hint">
-        Memories are served by the Worker from <code>data/memories.json</code> in R2.
+        Your memories are safe and private. Check your connection and try again.
       </p>
     </main>
   )
@@ -101,7 +101,7 @@ function FootprintsApp() {
     : -1
   const selectedMemory = selectedIndex >= 0 ? visibleMemories[selectedIndex] : null
   const hasPrev = selectedIndex > 0
-  const hasNext = selectedIndex >= 0 && selectedIndex < visibleMemories.length - 1
+  const hasNext = selectedIndex < visibleMemories.length - 1
 
   function selectMemory(id: string) {
     setSelectedId((current) => (current === id ? null : id))
@@ -121,9 +121,9 @@ function FootprintsApp() {
   }
 
   function nextMemory() {
-    if (selectedIndex >= 0 && selectedIndex < visibleMemories.length - 1) {
-      setSelectedId(visibleMemories[selectedIndex + 1].id)
-    }
+    if (!visibleMemories.length) return
+    const nextIndex = selectedIndex < 0 ? 0 : selectedIndex + 1
+    if (nextIndex < visibleMemories.length) setSelectedId(visibleMemories[nextIndex].id)
   }
 
   if (memories === null && !error) {
@@ -157,8 +157,6 @@ function FootprintsApp() {
         onClearSelection={clearSelection}
         onPrev={previousMemory}
         onNext={nextMemory}
-        hasPrev={hasPrev}
-        hasNext={hasNext}
       />
 
       {selectedMemory ? (
