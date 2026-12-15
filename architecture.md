@@ -44,8 +44,8 @@ src/
     PasscodeGate.tsx       # Server-backed PIN screen
     AdminPage.tsx          # /admin studio: list, add, edit, delete
     MemoryComposer.tsx     # Create/edit form: photo drop, EXIF, map picker
-    MemoryMap.tsx          # Leaflet map, markers, filters, draggable timeline
-    MemoryDrawer.tsx       # Draggable selected memory detail panel
+    MemoryMap.tsx          # Leaflet map, markers, filters, fixed newest-first timeline
+    MemoryDrawer.tsx       # Memory detail panel; mobile swipeable bottom sheet
     MemoryPhotoCard.tsx    # Photo frame + metadata rows
     PhotoLightbox.tsx      # Full-size photo overlay with keyboard/focus support
     PhotoImage.tsx         # <img> with HEIC fallback
@@ -61,7 +61,7 @@ src/
     clipboard.ts           # Copy/download helpers
     markerGlyph.ts         # Leaflet divIcon paths
     style.ts               # CSS variable helpers
-    useDraggable.ts        # Pointer-drag hook for floating panels
+    useSwipeSheet.ts       # Mobile bottom-sheet resize/close gesture hook
   index.css                # All application styling
 public/
   data/sample/*.webp       # Bundled demo photos, session-gated
@@ -157,7 +157,14 @@ There is no router. `App` checks `window.location.pathname` once: paths ending i
 - dispatches a `footprints:unauthorized` event on any `401`, which `PasscodeGate` listens for and uses to re-lock the UI,
 - surfaces the Worker's `{ error }` message through `ApiError`.
 
-`lib/useDraggable.ts` powers the floating timeline and memory drawer. It uses pointer events with pointer capture on the panel handles, ignores interactive children, clamps the panel inside the viewport, and exposes the offset via `--drag-x` / `--drag-y` CSS variables so responsive positioning still applies.
+The timeline is a fixed panel (left column on desktop, bottom card on mobile) rather than a draggable floating panel. `MemoryMap` reverses the parsed oldest-first array and groups it by year so the timeline displays newest events first, and keeps the active card scrolled into view.
+
+On mobile (`max-width: 899px`), `MemoryDrawer` becomes a swipeable bottom sheet powered by `lib/useSwipeSheet.ts`:
+
+- Dragging the handle or header vertically resizes the sheet between its minimum height (roughly 34% of the dynamic viewport, at least 200 px) and fullscreen; releasing at any intermediate height keeps that custom height.
+- Swiping down past the minimum, or a fast downward flick, closes the drawer and returns to the timeline. Small pointer movements snap back to the prior height.
+- A fullscreen toggle button in the drawer header provides keyboard/button access; it remembers and restores the last custom height. Interactive controls inside the header are excluded from drag starts.
+- The hook tracks the primary pointer with pointer capture and handles pointer cancel/lost capture by restoring the previous height. It uses `100dvh` caps with `visualViewport`/`window` resize listeners to clamp heights and detect fullscreen, and the CSS applies safe-area insets to the sheet and fullscreen top edge.
 
 Each photo card in the drawer is a button that opens `PhotoLightbox` through a portal. The lightbox supports Escape to close, ArrowLeft/ArrowRight to cycle photos, click-outside to close, and traps Tab focus inside the dialog; it marks `#root` inert and `aria-hidden` while open, then restores focus to the triggering photo on close. It renders through `PhotoImage`, so lightbox images use the same `/media/<key>` path and HEIC fallback.
 

@@ -9,7 +9,6 @@ import {
 } from '../lib/format'
 import { markerGlyph } from '../lib/markerGlyph'
 import { categoryStyle, pillStyle } from '../lib/style'
-import { useDraggable } from '../lib/useDraggable'
 import type { CategoryFilter, Memory, MemoryCategory } from '../types'
 import { Icon } from './icons'
 
@@ -145,12 +144,6 @@ export function MemoryMap({
   const markerLayer = useRef<L.LayerGroup | null>(null)
   const timelineTrack = useRef<HTMLDivElement>(null)
   const previousFilter = useRef(filter)
-  const {
-    ref: timelineRef,
-    dragging: timelineDragging,
-    dragStyle: timelineDragStyle,
-    dragHandlers: timelineDragHandlers,
-  } = useDraggable<HTMLElement>()
   const [narrowViewport, setNarrowViewport] = useState(
     () => window.matchMedia(`(max-width: ${TIMELINE_BREAKPOINT - 1}px)`).matches,
   )
@@ -333,7 +326,9 @@ export function MemoryMap({
   const selectedIndex = selectedMemory
     ? memories.findIndex((memory) => memory.id === selectedMemory.id)
     : -1
-  const timelineGroups = groupByYear(memories)
+  // parseMemories sorts oldest-first; reverse the timeline to show newest first.
+  const timelineGroups = groupByYear([...memories].reverse())
+  const timelinePosition = selectedIndex >= 0 ? memories.length - selectedIndex : null
 
   // Keep the active timeline card in view as the selection moves.
   useEffect(() => {
@@ -463,16 +458,12 @@ export function MemoryMap({
       ) : null}
 
       <section
-        ref={timelineRef}
-        className={`timeline ${drawerOpen ? 'timeline--behind-drawer' : ''} ${
-          timelineDragging ? 'is-dragging' : ''
-        }`}
-        style={timelineDragStyle}
-        aria-label="Chronological memory timeline"
+        className={`timeline ${drawerOpen ? 'timeline--behind-drawer' : ''}`}
+        aria-label="Memory timeline, newest first"
         aria-hidden={timelineHidden || undefined}
         inert={timelineHidden}
       >
-        <div className="timeline__top" {...timelineDragHandlers}>
+        <div className="timeline__top">
           <div className="timeline__heading">
             <span className="timeline__eyebrow">
               <Icon name="clock" size={13} />
@@ -486,9 +477,9 @@ export function MemoryMap({
                 : 'No moments in this view'}
             </span>
           </div>
-          {selectedIndex >= 0 ? (
+          {timelinePosition !== null ? (
             <span className="timeline__progress">
-              {String(selectedIndex + 1).padStart(2, '0')} /{' '}
+              {String(timelinePosition).padStart(2, '0')} /{' '}
               {String(memories.length).padStart(2, '0')}
             </span>
           ) : null}

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { categoryMeta } from '../lib/categories'
 import { formatCoord, formatMemoryDate } from '../lib/format'
-import { useDraggable } from '../lib/useDraggable'
+import { useSwipeSheet } from '../lib/useSwipeSheet'
 import type { Memory } from '../types'
 import { MemoryPhotoCard } from './MemoryPhotoCard'
 import { PhotoLightbox } from './PhotoLightbox'
@@ -34,17 +34,19 @@ export function MemoryDrawer({
   const photos = memory.photos ?? []
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${memory.coords[0]},${memory.coords[1]}`
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
-  const { ref, dragging, dragStyle, dragHandlers } = useDraggable<HTMLElement>()
+  const { ref, dragging, fullscreen, dragHandlers, toggleFullscreen } =
+    useSwipeSheet<HTMLElement>({ onClose })
   const closeLightbox = () => setLightboxIndex(null)
 
   return (
     <>
       <aside
         ref={ref}
-        className={`drawer ${dragging ? 'is-dragging' : ''}`}
+        id="memory-drawer"
+        className={`drawer ${dragging ? 'is-dragging' : ''} ${fullscreen ? 'is-fullscreen' : ''}`}
         role="dialog"
         aria-labelledby="memory-drawer-title"
-        style={{ ...categoryStyle(meta.color, meta.soft), ...dragStyle }}
+        style={categoryStyle(meta.color, meta.soft)}
       >
         <div className="drawer__handle" aria-hidden="true" {...dragHandlers} />
 
@@ -59,6 +61,16 @@ export function MemoryDrawer({
               <span className="drawer__count" aria-label={`Memory ${position} of ${total}`}>
                 {String(position).padStart(2, '0')} / {String(total).padStart(2, '0')}
               </span>
+              <button
+                className="icon-button icon-button--soft drawer__sheet-toggle"
+                type="button"
+                onClick={toggleFullscreen}
+                aria-controls="memory-drawer"
+                aria-expanded={fullscreen}
+                aria-label={fullscreen ? 'Restore memory drawer size' : 'Expand memory drawer to fullscreen'}
+              >
+                <Icon name={fullscreen ? 'minimize' : 'maximize'} size={17} />
+              </button>
               <button className="icon-button icon-button--soft" type="button" onClick={onClose} aria-label="Close memory">
                 <Icon name="x" size={18} />
               </button>

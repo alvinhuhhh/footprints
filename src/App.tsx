@@ -163,7 +163,7 @@ function FootprintsApp() {
         <MemoryDrawer
           key={selectedMemory.id}
           memory={selectedMemory}
-          position={selectedIndex + 1}
+          position={visibleMemories.length - selectedIndex}
           total={visibleMemories.length}
           onClose={clearSelection}
           onPrev={previousMemory}

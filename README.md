@@ -10,7 +10,7 @@ Footprints is a **single full-stack Cloudflare Worker**: it serves the React app
 - **Private D1 + R2 storage** — memories and photo metadata live in D1; photo bytes live under `photos/YYYY/MM/DD/<slug>/…` in a private R2 bucket. The bucket needs no public URL or CORS rules.
 - **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
 - **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Any published memory can be reopened to edit its story, captions, place or photos. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
-- **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a scrollable top-to-bottom chronological timeline. The timeline and memory drawer are draggable floating panels; drag them by their handles to rearrange the map view.
+- **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a fixed, scrollable timeline showing newest memories first. On mobile, the memory drawer is a swipeable bottom sheet: drag its handle or header to resize from a minimum height to fullscreen (or anywhere in between), swipe down past the minimum to close, or use the fullscreen toggle button.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback. Click any photo in the memory drawer to open a full-size lightbox with arrow-key navigation and focus management.
 - **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic2any` automatically.
 
@@ -103,7 +103,7 @@ npx wrangler d1 export footprints-db --remote --output=backup/footprints.sql
 ]
 ```
 
-`id`, `title`, `date`, `category` and `coords` are required; entries are validated on save, and photos without a `src` are dropped. Entries are sorted chronologically by `date`.
+`id`, `title`, `date`, `category` and `coords` are required; entries are validated on save, and photos without a `src` are dropped. Entries are sorted chronologically by `date`; the map timeline displays them newest first.
 
 ### Photo paths
 
@@ -202,13 +202,13 @@ src/
     PasscodeGate.tsx    # PIN screen backed by the Worker session
     AdminPage.tsx       # /admin studio: list, add, edit, delete
     MemoryComposer.tsx  # create/edit form: photo drop, EXIF, map picker
-    MemoryMap.tsx       # Leaflet map, markers, filters, draggable timeline
-    MemoryDrawer.tsx    # draggable memory drawer
+    MemoryMap.tsx       # Leaflet map, markers, filters, fixed newest-first timeline
+    MemoryDrawer.tsx    # memory detail panel; mobile swipeable bottom sheet
     MemoryPhotoCard.tsx # photo + EXIF details
     PhotoLightbox.tsx   # full-size photo viewer with keyboard/focus handling
     PhotoImage.tsx      # HEIC-aware image renderer
     icons.tsx
-  lib/                  # API client, config, EXIF, HEIC, formatting, drag hook
+  lib/                  # API client, config, EXIF, HEIC, formatting, swipe-sheet hook
 public/
   data/sample/*.webp    # bundled demo photos (session-gated)
   favicon.svg
