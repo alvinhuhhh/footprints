@@ -9,9 +9,10 @@ import { Icon } from './icons'
 interface MemoryPhotoCardProps {
   photo: MemoryPhoto
   index: number
+  onView: () => void
 }
 
-export function MemoryPhotoCard({ photo, index }: MemoryPhotoCardProps) {
+export function MemoryPhotoCard({ photo, index, onView }: MemoryPhotoCardProps) {
   const [exif, setExif] = useState<PhotoMetadata>({})
   const [inspected, setInspected] = useState(false)
   const resolvedSrc = resolvePhotoSrc(photo.src)
@@ -41,7 +42,12 @@ export function MemoryPhotoCard({ photo, index }: MemoryPhotoCardProps) {
 
   return (
     <figure className="photo-card">
-      <div className="photo-card__frame">
+      <button
+        type="button"
+        className="photo-card__frame photo-card__trigger"
+        onClick={onView}
+        aria-label={`View photo ${index + 1} full size${photo.caption ? `: ${photo.caption}` : ''}`}
+      >
         <PhotoImage
           src={resolvedSrc}
           alt={photo.caption || `Memory photograph ${index + 1}`}
@@ -52,7 +58,10 @@ export function MemoryPhotoCard({ photo, index }: MemoryPhotoCardProps) {
         <span className="photo-card__number" aria-hidden="true">
           {String(index + 1).padStart(2, '0')}
         </span>
-      </div>
+        <span className="photo-card__expand" aria-hidden="true">
+          <Icon name="maximize" size={13} />
+        </span>
+      </button>
 
       <figcaption className="photo-card__body">
         {photo.caption ? <p className="photo-card__caption">{photo.caption}</p> : null}

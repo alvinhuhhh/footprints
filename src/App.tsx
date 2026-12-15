@@ -161,6 +161,7 @@ function FootprintsApp() {
 
       {selectedMemory ? (
         <MemoryDrawer
+          key={selectedMemory.id}
           memory={selectedMemory}
           position={selectedIndex + 1}
           total={visibleMemories.length}

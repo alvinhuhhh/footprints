@@ -1,5 +1,5 @@
 import * as L from 'leaflet'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { categoryMeta, FILTERS } from '../lib/categories'
 import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../lib/config'
 import {
@@ -9,6 +9,7 @@ import {
 } from '../lib/format'
 import { markerGlyph } from '../lib/markerGlyph'
 import { categoryStyle, pillStyle } from '../lib/style'
+import { useDraggable } from '../lib/useDraggable'
 import type { CategoryFilter, Memory, MemoryCategory } from '../types'
 import { Icon } from './icons'
 
@@ -144,6 +145,25 @@ export function MemoryMap({
   const markerLayer = useRef<L.LayerGroup | null>(null)
   const timelineTrack = useRef<HTMLDivElement>(null)
   const previousFilter = useRef(filter)
+  const {
+    ref: timelineRef,
+    dragging: timelineDragging,
+    dragStyle: timelineDragStyle,
+    dragHandlers: timelineDragHandlers,
+  } = useDraggable<HTMLElement>()
+  const [narrowViewport, setNarrowViewport] = useState(
+    () => window.matchMedia(`(max-width: ${TIMELINE_BREAKPOINT - 1}px)`).matches,
+  )
+
+  useEffect(() => {
+    const query = window.matchMedia(`(max-width: ${TIMELINE_BREAKPOINT - 1}px)`)
+    const update = () => setNarrowViewport(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+
+  const timelineHidden = drawerOpen && narrowViewport
 
   const callbacks = useRef({ onSelect, onClearSelection, onPrev, onNext })
   const liveData = useRef({ memories, drawerOpen })
@@ -443,10 +463,16 @@ export function MemoryMap({
       ) : null}
 
       <section
-        className={`timeline ${drawerOpen ? 'timeline--behind-drawer' : ''}`}
+        ref={timelineRef}
+        className={`timeline ${drawerOpen ? 'timeline--behind-drawer' : ''} ${
+          timelineDragging ? 'is-dragging' : ''
+        }`}
+        style={timelineDragStyle}
         aria-label="Chronological memory timeline"
+        aria-hidden={timelineHidden || undefined}
+        inert={timelineHidden}
       >
-        <div className="timeline__top">
+        <div className="timeline__top" {...timelineDragHandlers}>
           <div className="timeline__heading">
             <span className="timeline__eyebrow">
               <Icon name="clock" size={13} />
