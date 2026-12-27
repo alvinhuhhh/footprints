@@ -5,6 +5,8 @@ import { CATEGORY_META, CATEGORY_ORDER } from '../lib/categories'
 import { MAP_ATTRIBUTION, MAP_TILE_URL, resolvePhotoSrc } from '../lib/config'
 import { readPhotoMetadata } from '../lib/exif'
 import { uploadPhoto, saveMemory } from '../lib/api'
+import type { PlaceSearchResult } from '../lib/api'
+import { searchPlaceNames } from '../lib/places'
 import {
   fileBaseName,
   fileExtension,
@@ -194,6 +196,11 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
   const [longitude, setLongitude] = useState(() =>
     memory ? String(memory.coords[1]) : '',
   )
+  const [placeQuery, setPlaceQuery] = useState('')
+  const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([])
+  const [placeSearching, setPlaceSearching] = useState(false)
+  const [placeSearched, setPlaceSearched] = useState(false)
+  const [placeSearchError, setPlaceSearchError] = useState('')
   const [existingPhotos, setExistingPhotos] = useState<ExistingPhoto[]>(() =>
     (memory?.photos ?? []).map(toExistingPhoto),
   )
@@ -210,6 +217,7 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
   const objectUrls = useRef<Set<string>>(new Set())
   const toastTimer = useRef<number | undefined>(undefined)
   const onCloseRef = useRef(onClose)
+  const placeSearchId = useRef(0)
   const [draftId, setDraftId] = useState(() =>
     crypto.randomUUID().replace(/-/g, '').slice(0, 8),
   )
@@ -229,6 +237,7 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
 
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      placeSearchId.current += 1
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKeyDown)
       urls.forEach((url) => URL.revokeObjectURL(url))
@@ -340,6 +349,40 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
     setLongitude(gps[1].toFixed(6))
   }
 
+  function pickSearchResult(result: PlaceSearchResult) {
+    setLatitude(result.lat.toFixed(6))
+    setLongitude(result.lng.toFixed(6))
+    setPlaceResults([])
+    setPlaceSearched(false)
+    setPlaceSearchError('')
+    setPlaceQuery(result.placeName.slice(0, 200))
+  }
+
+  async function searchByPlaceName() {
+    const query = placeQuery.trim()
+    if (query.length < 2) return
+    const searchId = ++placeSearchId.current
+    setPlaceSearching(true)
+    setPlaceSearchError('')
+    setPlaceSearched(false)
+    setPlaceResults([])
+    try {
+      const results = await searchPlaceNames(query)
+      if (searchId !== placeSearchId.current) return
+      setPlaceResults(results)
+      setPlaceSearched(true)
+    } catch (error) {
+      if (searchId !== placeSearchId.current) return
+      setPlaceResults([])
+      setPlaceSearchError(
+        error instanceof Error ? error.message : 'Could not search for places.',
+      )
+      setPlaceSearched(true)
+    } finally {
+      if (searchId === placeSearchId.current) setPlaceSearching(false)
+    }
+  }
+
   function resetDraft() {
     objectUrls.current.forEach((url) => URL.revokeObjectURL(url))
     objectUrls.current.clear()
@@ -352,6 +395,12 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
     setStory(memory?.story ?? '')
     setLatitude(memory ? String(memory.coords[0]) : '')
     setLongitude(memory ? String(memory.coords[1]) : '')
+    placeSearchId.current += 1
+    setPlaceQuery('')
+    setPlaceResults([])
+    setPlaceSearching(false)
+    setPlaceSearched(false)
+    setPlaceSearchError('')
     setFileError('')
     setPublishError('')
     setPublishStep('')
@@ -791,6 +840,72 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
                     placeholder="The little details you never want to forget…"
                   />
                 </label>
+              </div>
+
+              <div className="place-search">
+                <label className="place-search__label" htmlFor="memory-place-search">
+                  Search by place name
+                </label>
+                <form
+                  className="place-search__form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void searchByPlaceName()
+                  }}
+                >
+                  <input
+                    id="memory-place-search"
+                    className="text-input"
+                    type="search"
+                    value={placeQuery}
+                    onChange={(event) => setPlaceQuery(event.target.value)}
+                    placeholder="Eiffel Tower, Paris"
+                    autoComplete="off"
+                    maxLength={200}
+                  />
+                  <button
+                    className="soft-button"
+                    type="submit"
+                    disabled={placeQuery.trim().length < 2 || placeSearching}
+                  >
+                    {placeSearching ? (
+                      <span className="spinner" aria-hidden="true" />
+                    ) : (
+                      <Icon name="compass" size={14} />
+                    )}
+                    {placeSearching ? 'Searching…' : 'Search'}
+                  </button>
+                </form>
+
+                {placeSearchError ? (
+                  <p className="form-message form-message--error" role="alert">
+                    <Icon name="alert" size={14} />
+                    {placeSearchError}
+                  </p>
+                ) : null}
+
+                <div className="place-search__status" aria-live="polite">
+                  {placeResults.length ? (
+                    <ul className="place-search__results" aria-label="Place search results">
+                      {placeResults.map((result, index) => (
+                        <li key={`${result.lat}-${result.lng}-${index}`}>
+                          <button
+                            className="place-search__result"
+                            type="button"
+                            onClick={() => pickSearchResult(result)}
+                          >
+                            <Icon name="mapPin" size={13} />
+                            <span>{result.placeName}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : placeSearched && !placeSearching && !placeSearchError ? (
+                    <p className="place-search__empty">
+                      No matching places found. Use the coordinates below as a backup.
+                    </p>
+                  ) : null}
+                </div>
               </div>
 
               <div className="coords-row">

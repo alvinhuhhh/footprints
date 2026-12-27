@@ -9,7 +9,7 @@ import {
 import type { Env } from './env.ts'
 import { handleDeleteMemory, handleGetMemories, handleSaveMemory } from './memories.ts'
 import { handleMedia, handlePhotoDelete, handlePhotoUpload } from './photos.ts'
-import { handleReverseGeocode } from './places.ts'
+import { handlePlaceSearch, handleReverseGeocode } from './places.ts'
 
 const JSON_HEADERS = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' }
 
@@ -120,6 +120,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (denied) return denied
     if (method !== 'GET') return methodNotAllowed()
     return handleReverseGeocode(request, env)
+  }
+
+  if (path === '/api/places/search') {
+    const denied = await requireSession(request, env)
+    if (denied) return denied
+    if (method !== 'GET') return methodNotAllowed()
+    return handlePlaceSearch(request, env)
   }
 
   if (path === '/api/photos') {

@@ -1,10 +1,36 @@
 import { useEffect, useState } from 'react'
-import { fetchPlace } from './api'
+import { fetchPlace, searchPlaces } from './api'
+import type { PlaceSearchResult } from './api'
+import { normalizePlaceQuery } from '../../shared/place.ts'
 
 const PLACE_PRECISION = 4
 
 const placeCache = new Map<string, string | null>()
 const pendingRequests = new Map<string, Promise<string | null>>()
+const searchCache = new Map<string, PlaceSearchResult[]>()
+const pendingSearches = new Map<string, Promise<PlaceSearchResult[]>>()
+
+export async function searchPlaceNames(query: string): Promise<PlaceSearchResult[]> {
+  const trimmed = query.trim()
+  const key = normalizePlaceQuery(trimmed)
+  const cached = searchCache.get(key)
+  if (cached) return cached
+
+  const existing = pendingSearches.get(key)
+  if (existing) return existing
+
+  const request = searchPlaces(trimmed)
+    .then((results) => {
+      searchCache.set(key, results)
+      return results
+    })
+    .finally(() => {
+      pendingSearches.delete(key)
+    })
+
+  pendingSearches.set(key, request)
+  return request
+}
 
 function roundCoord(value: number): number {
   const factor = 10 ** PLACE_PRECISION

@@ -1,4 +1,7 @@
 import type { Memory } from '../types'
+import type { PlaceSearchResult } from '../../shared/place.ts'
+
+export type { PlaceSearchResult } from '../../shared/place.ts'
 
 export const UNAUTHORIZED_EVENT = 'footprints:unauthorized'
 
@@ -93,6 +96,42 @@ export interface PlaceLookup {
   lat: number
   lng: number
   placeName: string | null
+}
+
+export async function searchPlaces(query: string): Promise<PlaceSearchResult[]> {
+  const params = new URLSearchParams({ q: query })
+  const response = await authorizedFetch(`/api/places/search?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) throw new ApiError(await readError(response), response.status)
+  const body = (await response.json()) as { results?: unknown }
+  if (!Array.isArray(body.results)) return []
+  const results: PlaceSearchResult[] = []
+  for (const item of body.results) {
+    if (!item || typeof item !== 'object') continue
+    const candidate = item as { placeName?: unknown; lat?: unknown; lng?: unknown }
+    if (
+      typeof candidate.placeName !== 'string' ||
+      !candidate.placeName.trim() ||
+      typeof candidate.lat !== 'number' ||
+      !Number.isFinite(candidate.lat) ||
+      candidate.lat < -90 ||
+      candidate.lat > 90 ||
+      typeof candidate.lng !== 'number' ||
+      !Number.isFinite(candidate.lng) ||
+      candidate.lng < -180 ||
+      candidate.lng > 180
+    ) {
+      continue
+    }
+    results.push({
+      placeName: candidate.placeName.trim(),
+      lat: candidate.lat,
+      lng: candidate.lng,
+    })
+    if (results.length >= 5) break
+  }
+  return results
 }
 
 export async function fetchPlace(coords: [number, number]): Promise<PlaceLookup> {

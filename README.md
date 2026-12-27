@@ -11,7 +11,7 @@ Footprints is a **single full-stack Cloudflare Worker**: it serves the React app
 - **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
 - **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Any published memory can be reopened to edit its story, captions, place or photos. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
 - **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a fixed, scrollable timeline showing newest memories first. On mobile, the memory drawer is a swipeable bottom sheet: drag its handle or header to resize from a minimum height to fullscreen (or anywhere in between), swipe down past the minimum to close, or use the fullscreen toggle button.
-- **Place names instead of raw coordinates** — memory locations, photo GPS links and the admin composer resolve coordinates through a session-gated OpenStreetMap Nominatim reverse-geocode route, falling back to coordinates only when no place name is found. Coordinates and resolved names are cached in D1 so repeated searches do not hit Nominatim again.
+- **Place names instead of raw coordinates** — memory locations, photo GPS links and the admin composer resolve coordinates through a session-gated OpenStreetMap Nominatim reverse-geocode route, falling back to coordinates only when no place name is found. The admin studio can also search for a place by name to fill the coordinates, with the manual latitude/longitude fields kept as a backup. Coordinates, resolved names and forward-search results are cached in D1 so repeated searches do not hit Nominatim again.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback. Click any photo in the memory drawer to open a full-size lightbox with arrow-key navigation and focus management.
 - **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic-to` (libheif WASM) automatically.
 
@@ -57,7 +57,7 @@ openssl rand -hex 32
 1. Open `/admin` and enter the PIN.
 2. Click **New memory**.
 3. Drop up to 12 HEIC/HEIF/JPG/WebP files (25 MB each). EXIF date, GPS and camera model are read locally.
-4. Fill in the title, date and story. Pick coordinates from a photo's GPS chip, type them, or click the mini map.
+4. Fill in the title, date and story. Search for the place by name (pick a result to fill the coordinates), or use coordinates from a photo's GPS chip, type them manually, or click the mini map.
 5. Click **Upload & save**. Photos stream privately to R2, then the entry and its photo metadata are written to D1.
 
 To edit, click the pencil button on a published memory. The composer reopens pre-filled with its title, date, category, story, coordinates and saved photos. Captions and photo GPS chips stay editable, saved photos can be removed, and new ones can be added; **Save changes** writes under the original memory id, so the same upsert replaces the memory's whole photo row set; **Reset** discards unsaved edits.
@@ -66,7 +66,7 @@ Both partners share the same PIN and the same content. **Lock** clears the cooki
 
 ### Database
 
-Memories and photo metadata live in the `memories` and `memory_photos` tables; the `place_cache` table stores rounded coordinates and their OpenStreetMap place names (including cached misses) so repeated lookups avoid external requests. Schema migrations are in `worker/migrations/`.
+Memories and photo metadata live in the `memories` and `memory_photos` tables; the `place_cache` table stores rounded coordinates and their OpenStreetMap place names (including cached misses), and `place_search_cache` stores cached forward place-name searches with their coordinate results. Schema migrations are in `worker/migrations/`.
 
 ```bash
 npm run db:migrate:local     # apply migrations to the local D1 database
@@ -194,25 +194,30 @@ worker/
   auth.ts               # PIN verification, signed session cookie
   memories.ts           # D1 read/write for memories and their photos
   photos.ts             # validate/stream uploads and private /media
+  places.ts             # cached Nominatim reverse geocode + place search
   env.ts                # bindings and environment helpers
+  migrations/           # D1 schema (memories, place_cache, place_search_cache)
 shared/
   memory.ts             # shared types + runtime validation
+  place.ts              # shared place-search result type + query normalization
 src/
   App.tsx               # map shell, /admin switch, data loading
   components/
     PasscodeGate.tsx    # PIN screen backed by the Worker session
     AdminPage.tsx       # /admin studio: list, add, edit, delete
-    MemoryComposer.tsx  # create/edit form: photo drop, EXIF, map picker
+    MemoryComposer.tsx  # create/edit form: photo drop, EXIF, place search, map picker
     MemoryMap.tsx       # Leaflet map, markers, filters, fixed newest-first timeline
     MemoryDrawer.tsx    # memory detail panel; mobile swipeable bottom sheet
     MemoryPhotoCard.tsx # photo + EXIF details
+    PlaceName.tsx       # resolved place name with coordinate fallback
     PhotoLightbox.tsx   # full-size photo viewer with keyboard/focus handling
     PhotoImage.tsx      # HEIC-aware image renderer
     icons.tsx
-  lib/                  # API client, config, EXIF, HEIC, formatting, swipe-sheet hook
+  lib/                  # API client, place cache, config, EXIF, HEIC, formatting, swipe-sheet hook
 public/
   data/sample/*.webp    # bundled demo photos (session-gated)
   favicon.svg
+scripts/verify-d1.mjs   # D1 verification + R2 orphan checks
 .github/workflows/deploy.yml
 wrangler.jsonc
 vite.config.ts

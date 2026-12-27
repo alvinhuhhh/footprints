@@ -1,17 +1,30 @@
 import { isValidLatLng } from '../shared/memory.ts'
+import { normalizePlaceQuery, type PlaceSearchResult } from '../shared/place.ts'
 import type { Env } from './env.ts'
 
 const JSON_HEADERS = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' }
 
 const COORD_PRECISION = 4
-const NOMINATIM_ENDPOINT = 'https://nominatim.openstreetmap.org/reverse'
-const NOMINATIM_USER_AGENT = 'Footprints/1.0 (private memory map)'
+const NOMINATIM_REVERSE_ENDPOINT = 'https://nominatim.openstreetmap.org/reverse'
+const NOMINATIM_SEARCH_ENDPOINT = 'https://nominatim.openstreetmap.org/search'
+const NOMINATIM_USER_AGENT = 'Footprints/1.0 (+https://github.com/alvinhuhhh/footprints)'
 const NOMINATIM_MIN_INTERVAL_MS = 1100
 
 interface CachedPlaceRow {
   lat: number
   lng: number
   place_name: string | null
+}
+
+interface CachedSearchRow {
+  results_json: string
+}
+
+interface NominatimSearchItem {
+  lat?: unknown
+  lon?: unknown
+  display_name?: unknown
+  name?: unknown
 }
 
 interface NominatimAddress {
@@ -102,15 +115,7 @@ function extractPlaceName(result: NominatimResult): string | null {
 let nominatimQueue: Promise<unknown> = Promise.resolve()
 let lastNominatimAt = 0
 
-function fetchNominatim(lat: number, lng: number): Promise<Response> {
-  const url = new URL(NOMINATIM_ENDPOINT)
-  url.searchParams.set('format', 'jsonv2')
-  url.searchParams.set('lat', String(lat))
-  url.searchParams.set('lon', String(lng))
-  url.searchParams.set('zoom', '18')
-  url.searchParams.set('addressdetails', '1')
-  url.searchParams.set('accept-language', 'en')
-
+function scheduleNominatim(url: URL): Promise<Response> {
   const run = nominatimQueue.then(async () => {
     const wait = lastNominatimAt + NOMINATIM_MIN_INTERVAL_MS - Date.now()
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
@@ -128,6 +133,17 @@ function fetchNominatim(lat: number, lng: number): Promise<Response> {
     () => undefined,
   )
   return run
+}
+
+function fetchNominatim(lat: number, lng: number): Promise<Response> {
+  const url = new URL(NOMINATIM_REVERSE_ENDPOINT)
+  url.searchParams.set('format', 'jsonv2')
+  url.searchParams.set('lat', String(lat))
+  url.searchParams.set('lon', String(lng))
+  url.searchParams.set('zoom', '18')
+  url.searchParams.set('addressdetails', '1')
+  url.searchParams.set('accept-language', 'en')
+  return scheduleNominatim(url)
 }
 
 async function writeCache(
@@ -152,6 +168,134 @@ async function writeCache(
   } catch (error) {
     console.error('Could not cache place name', error)
   }
+}
+
+function coordinateValue(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+function parseSearchResults(value: unknown): PlaceSearchResult[] {
+  if (!Array.isArray(value)) return []
+  const results: PlaceSearchResult[] = []
+
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const candidate = item as NominatimSearchItem
+    const lat = coordinateValue(candidate.lat)
+    const lng = coordinateValue(candidate.lon)
+    const placeName =
+      nonEmptyString(candidate.display_name) ?? nonEmptyString(candidate.name)
+    if (
+      !placeName ||
+      lat === null ||
+      lng === null ||
+      !isValidLatLng(lat, lng)
+    ) {
+      continue
+    }
+    results.push({ placeName, lat, lng })
+    if (results.length >= 5) break
+  }
+
+  return results
+}
+
+function parseCachedSearchResults(value: string): PlaceSearchResult[] | null {
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (!Array.isArray(parsed)) return null
+    return parseSearchResults(parsed)
+  } catch {
+    return null
+  }
+}
+
+async function writeSearchCache(
+  env: Env,
+  queryKey: string,
+  query: string,
+  results: PlaceSearchResult[],
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO place_search_cache (query_key, query, results_json, resolved_at)
+       VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       ON CONFLICT(query_key) DO UPDATE SET
+         query = excluded.query,
+         results_json = excluded.results_json,
+         resolved_at = excluded.resolved_at`,
+    )
+      .bind(queryKey, query, JSON.stringify(results))
+      .run()
+  } catch (error) {
+    console.error('Could not cache place search', error)
+  }
+}
+
+export async function handlePlaceSearch(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url)
+  const query = url.searchParams.get('q')?.trim() ?? ''
+  if (query.length < 2) {
+    return json({ error: 'Enter at least two characters to search for a place.' }, 400)
+  }
+  if (query.length > 200) {
+    return json({ error: 'Place search is too long.' }, 400)
+  }
+
+  const queryKey = normalizePlaceQuery(query)
+
+  try {
+    const cached = await env.DB.prepare(
+      'SELECT results_json FROM place_search_cache WHERE query_key = ?',
+    )
+      .bind(queryKey)
+      .first<CachedSearchRow>()
+
+    if (cached) {
+      const results = parseCachedSearchResults(cached.results_json)
+      if (results !== null) {
+        return json({ query, results, cached: true })
+      }
+    }
+  } catch (error) {
+    console.error('Could not read place search cache', error)
+  }
+
+  let results: PlaceSearchResult[] = []
+  try {
+    const endpoint = new URL(NOMINATIM_SEARCH_ENDPOINT)
+    endpoint.searchParams.set('format', 'jsonv2')
+    endpoint.searchParams.set('q', query)
+    endpoint.searchParams.set('limit', '5')
+    endpoint.searchParams.set('addressdetails', '1')
+    endpoint.searchParams.set('accept-language', 'en')
+    endpoint.searchParams.set('dedupe', '1')
+
+    const response = await scheduleNominatim(endpoint)
+    if (!response.ok) {
+      console.error(`Nominatim search returned ${response.status}`)
+      return json(
+        { error: 'Place search is temporarily unavailable. Try again in a moment.' },
+        502,
+      )
+    }
+    results = parseSearchResults(await response.json())
+  } catch (error) {
+    console.error('Place search failed', error)
+    return json(
+      { error: 'Place search is temporarily unavailable. Try again in a moment.' },
+      502,
+    )
+  }
+
+  await writeSearchCache(env, queryKey, query, results)
+
+  return json({ query, results, cached: false })
 }
 
 export async function handleReverseGeocode(request: Request, env: Env): Promise<Response> {

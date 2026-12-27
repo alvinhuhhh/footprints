@@ -22,7 +22,7 @@ Browser ──► /api/auth/*      PIN unlock + session cookie
 - **Routing:** `wrangler.jsonc` sets `run_worker_first` for `/api/*`, `/media/*` and `/data/*`. Everything else goes straight to static assets, with SPA fallback for paths such as `/admin`.
 - **Storage:** D1 holds memories and their ordered photo metadata; one private R2 bucket, bound as `PHOTOS`, holds the photo bytes.
 - **Secrets:** `APP_PIN_HASH` and `SESSION_SECRET` are Worker secrets. They are never included in the client bundle.
-- **Validation:** both client and Worker import `shared/memory.ts`, so the runtime schema is identical on both sides.
+- **Validation:** both client and Worker import `shared/memory.ts` (and `shared/place.ts` for place-search normalization), so validation and keys are identical on both sides.
 
 ## Directory layout
 
@@ -33,11 +33,13 @@ worker/
   memories.ts              # D1 memory/photo queries + CRUD handlers
   photos.ts                # Key/MIME validation, upload, media, delete
   env.ts                   # Env bindings + development detection
-  places.ts                # Cached OpenStreetMap Nominatim reverse geocoding
+  places.ts                # Cached OpenStreetMap Nominatim reverse geocoding + place search
   migrations/0001_memories.sql  # memories + memory_photos schema
   migrations/0002_place_cache.sql # place_cache: coords + place names
+  migrations/0003_place_search_cache.sql # cached forward place searches
 shared/
   memory.ts                # Memory types, toMemory/toPhoto, sort/parse
+  place.ts                 # Shared place-search result type + query normalization
 src/
   main.tsx                 # React root
   App.tsx                  # Loads memories; switches map vs /admin
@@ -59,7 +61,7 @@ src/
     pin.ts                 # 4-digit input helpers
     exif.ts                # exifr wrapper
     heic.ts                # Lazy heic-to (libheif) conversion
-    places.ts              # Cached place-name hook/client lookup
+    places.ts              # Cached place-name lookup + place-search client cache
     categories.ts          # Labels, colors, filters
     format.ts              # Dates, coordinates, slugs
     clipboard.ts           # Copy/download helpers
@@ -87,6 +89,7 @@ vite.config.ts
 | `POST /api/memories` | session + same-origin | Validates one entry and upserts it, replacing its photo rows, in one D1 batch. Used for both create and edit. |
 | `DELETE /api/memories/:id` | session + same-origin | Removes the memory and its photo rows; R2 objects stay. |
 | `GET /api/places?lat=&lng=` | session | Returns `{ lat, lng, placeName, cached }` from D1 `place_cache` or OpenStreetMap Nominatim (rounded to 4 decimals, ~11 m); `placeName: null` means fall back to coordinates. |
+| `GET /api/places/search?q=` | session | Forward-geocodes a place name (2–200 chars) via Nominatim and returns `{ query, results, cached }`, where `results` holds up to five `{ placeName, lat, lng }` items; cached per normalized query in `place_search_cache`, including empty result sets. |
 | `POST /api/photos` | session + same-origin | Streams a raw image body to R2 using `X-Object-Key`. |
 | `DELETE /api/photos/:key` | session + same-origin | Deletes an R2 object. Not exposed in the admin UI. |
 | `GET /media/<key>` | session | Streams a photo from R2. |
@@ -130,7 +133,8 @@ Sessions are stateless: the Worker does not store a session list, so changing `S
 6. Saving validates one entry, upserts the `memories` row, replaces all of that memory's `memory_photos` rows, and returns the new memory count — all in one D1 batch, so a failure cannot leave a half-written memory. Creating and editing use this same path: the composer keeps the original id when editing, so the upsert overwrites the row and its ordered photo set.
 7. Admin deletes remove the memory and its photo rows in one batch. Editing can also drop individual saved photo rows. R2 photo objects are left behind intentionally in both cases; `npm run db:orphans:check` reports unreferenced files.
 8. Displayed coordinates (memory location, photo GPS metadata, admin composer place chips/picker) are rendered by `PlaceName`, which calls `GET /api/places?lat=&lng=`. The Worker normalizes coordinates to four decimal places (~11 m), checks the D1 `place_cache` table (`coord_key`, `lat`, `lng`, `place_name`, `resolved_at`), and only calls Nominatim on a miss. Both found names and definitive misses (`place_name = NULL`) are cached; network/HTTP failures are not cached. The client also deduplicates in-flight requests, caches results in memory for the session, and debounces lookups while typing coordinates. If no place name exists the UI falls back to formatted coordinates.
-9. Nominatim calls run server-side with a descriptive `User-Agent`, an 8-second abort timeout, and a per-isolate serialized queue with a 1.1-second minimum interval to respect OSM's usage policy.
+9. In the admin composer, `MemoryComposer` also offers a **Search by place name** form backed by `GET /api/places/search?q=`. Searches fire on form submit; the client deduplicates in-flight requests and caches results in memory by normalized query, then lists up to five matches. Clicking a result fills latitude/longitude (six decimals), clears the result list, moves the map pin, and leaves the place name in the search field; the numeric latitude/longitude inputs remain as a manual backup.
+10. Nominatim calls (both reverse lookups and forward searches) run server-side with a descriptive contact `User-Agent`, an 8-second abort timeout, and a per-isolate serialized queue with a 1.1-second minimum interval to respect OSM's usage policy. The queue is per isolate, not global across Cloudflare Workers instances; authenticated-only access limits abuse. Forward searches are cached in `place_search_cache` (`query_key`, `query`, `results_json`, `resolved_at`); valid empty result sets are cached, while network/HTTP failures return `502` and are not cached so retries remain possible.
 
 ### Upload pipeline
 
@@ -225,7 +229,7 @@ The GitHub workflow builds once, applies pending D1 migrations with `wrangler d1
 | Cloudflare D1 | Memories and ordered photo metadata. |
 | Cloudflare R2 | Private storage for photo bytes. |
 | OpenStreetMap tiles | Map tiles and attribution. No API key. |
-| OpenStreetMap Nominatim | Server-side reverse geocoding for place names, proxied through session-gated `/api/places` and cached in D1. No API key; polite User-Agent and request throttling. |
+| OpenStreetMap Nominatim | Server-side reverse geocoding (`/api/places`) and forward place-name search (`/api/places/search`), proxied through session-gated routes and cached in D1. No API key; polite User-Agent and request throttling. |
 | Google Fonts | Fraunces and Inter. |
 | Google Maps | Outbound "Open in Maps" links. |
 | GitHub Actions | Build and deploy on push to `main`. |
