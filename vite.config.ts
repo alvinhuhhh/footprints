@@ -9,8 +9,8 @@ export default defineConfig({
     worker: { build: { sourcemap: true } },
   },
   build: {
-    // heic2any ships a large WASM decoder, but it is lazy-loaded only when a
+    // heic-to ships a large libheif decoder, but it is lazy-loaded only when a
     // HEIC/HEIF photo actually needs conversion.
-    chunkSizeWarningLimit: 1500,
+    chunkSizeWarningLimit: 3500,
   },
 })

@@ -39,9 +39,12 @@ function PhotoImageFrame({
   const conversionStarted = useRef(false)
   const loaded = useRef(false)
   const objectUrl = useRef<string | null>(null)
+  const mounted = useRef(true)
 
   useEffect(() => {
+    mounted.current = true
     return () => {
+      mounted.current = false
       if (objectUrl.current) {
         URL.revokeObjectURL(objectUrl.current)
         objectUrl.current = null
@@ -55,12 +58,17 @@ function PhotoImageFrame({
     setStatus('converting')
     try {
       const url = await convertHeicToObjectUrl(src)
+      if (!mounted.current) {
+        URL.revokeObjectURL(url)
+        return
+      }
       objectUrl.current = url
       setConverted(true)
       setDisplaySrc(url)
       setStatus('loading')
-    } catch {
-      setStatus('error')
+    } catch (error) {
+      console.error('HEIC conversion failed', error)
+      if (mounted.current) setStatus('error')
     }
   }, [src])
 

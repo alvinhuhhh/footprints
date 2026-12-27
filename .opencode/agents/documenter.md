@@ -23,7 +23,7 @@ You are the technical documenter for **Footprints**. Inspect the current codebas
 ### 1. `README.md`
 Keep it concise, practical, and scannable:
 - **Overview:** One-paragraph summary of Footprints (private anniversary memory map as a single full-stack Cloudflare Worker).
-- **Tech Stack:** React, TypeScript, Vite, `@cloudflare/vite-plugin`, Leaflet, `exifr` / `heic2any`, Cloudflare Workers, Cloudflare D1, Cloudflare R2, and GitHub Actions.
+- **Tech Stack:** React, TypeScript, Vite, `@cloudflare/vite-plugin`, Leaflet, `exifr` / `heic-to`, Cloudflare Workers, Cloudflare D1, Cloudflare R2, and GitHub Actions.
 - **Local Development:** Exact commands (`npm ci`, `cp .dev.vars.example .dev.vars`, `npm run dev`), the `0000` localhost fallback PIN, and the `APP_PIN_HASH` / `SESSION_SECRET` configuration.
 - **Adding Memories & Photos:** The `/admin` studio workflow (unlock, drop photos, EXIF, map picker, upload & save), plus the D1 schema and backup/migration commands.
 - **Deployment:** D1 database creation and migrations, R2 bucket creation, Worker secrets, GitHub Actions, and `wrangler deploy`.

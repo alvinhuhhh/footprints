@@ -55,7 +55,7 @@ src/
     config.ts              # Tile URLs and photo source resolution
     pin.ts                 # 4-digit input helpers
     exif.ts                # exifr wrapper
-    heic.ts                # Lazy heic2any conversion
+    heic.ts                # Lazy heic-to (libheif) conversion
     categories.ts          # Labels, colors, filters
     format.ts              # Dates, coordinates, slugs
     clipboard.ts           # Copy/download helpers
@@ -142,8 +142,11 @@ The admin UI uploads HEIC/HEIF files as-is. `PhotoImage` detects them and conver
 
 - `lib/exif.ts` parses TIFF/EXIF/GPS with `exifr`, deriving `takenAt` from `DateTimeOriginal`, `CreateDate`, `ModifyDate`, or `DateTimeDigitized`; normalizing `Make` + `Model`; and validating coordinate bounds.
 - The composer runs the parser on local `File` objects before upload, entirely on-device.
-- `lib/heic.ts` detects `.heic` / `.heif` by extension or MIME type. `PhotoImage` first tries native rendering; on error or after a 3-second timeout it dynamically imports `heic2any`, fetches same-origin `/media` bytes, converts to JPEG, and swaps in an object URL. The URL is revoked on unmount.
-- The dynamic import keeps the large decoder out of the initial chunk; `vite.config.ts` raises the chunk warning limit to 1500 kB.
+- `lib/heic.ts` detects `.heic` / `.heif` by extension or MIME type. `PhotoImage` first tries native rendering; on error or after a 3-second timeout it fetches same-origin `/media` bytes (or uses the local `File`) and converts them.
+- Mislabeled uploads that actually contain JPEG, PNG, GIF, WebP or AVIF are detected by magic bytes and wrapped in a Blob with the corrected MIME type instead of invoking the HEIF decoder.
+- Real HEIC/HEIF files are converted to JPEG with the lazily imported `heic-to/csp` build (libheif 1.23.7, CSP-safe without `unsafe-eval`). It decodes only the primary image, so multi-image/grid/auxiliary HEIC containers from modern phones do not fail as a whole. Conversions are serialized through a shared promise queue because the decoder uses one WASM worker.
+- The returned object URL is revoked on unmount; a conversion that finishes after unmount is revoked immediately. Failures are logged to the console and show the in-card fallback state.
+- The dynamic import keeps the large decoder out of the initial chunk; `vite.config.ts` raises the chunk warning limit to 3500 kB (the lazy `heic-to` chunk is about 3.2 MB, main client bundle ~513 kB).
 
 ## Client structure
 

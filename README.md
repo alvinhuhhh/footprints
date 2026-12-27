@@ -12,11 +12,11 @@ Footprints is a **single full-stack Cloudflare Worker**: it serves the React app
 - **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Any published memory can be reopened to edit its story, captions, place or photos. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
 - **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a fixed, scrollable timeline showing newest memories first. On mobile, the memory drawer is a swipeable bottom sheet: drag its handle or header to resize from a minimum height to fullscreen (or anywhere in between), swipe down past the minimum to close, or use the fullscreen toggle button.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback. Click any photo in the memory drawer to open a full-size lightbox with arrow-key navigation and focus management.
-- **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic2any` automatically.
+- **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic-to` (libheif WASM) automatically.
 
 ## Tech stack
 
-React 19 · TypeScript · Vite 8 · Cloudflare Vite plugin · Cloudflare Workers · Cloudflare D1 · Cloudflare R2 · Leaflet · exifr · heic2any · GitHub Actions
+React 19 · TypeScript · Vite 8 · Cloudflare Vite plugin · Cloudflare Workers · Cloudflare D1 · Cloudflare R2 · Leaflet · exifr · heic-to · GitHub Actions
 
 ## Local development
 
