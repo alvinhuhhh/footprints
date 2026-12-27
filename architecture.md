@@ -33,7 +33,9 @@ worker/
   memories.ts              # D1 memory/photo queries + CRUD handlers
   photos.ts                # Key/MIME validation, upload, media, delete
   env.ts                   # Env bindings + development detection
+  places.ts                # Cached OpenStreetMap Nominatim reverse geocoding
   migrations/0001_memories.sql  # memories + memory_photos schema
+  migrations/0002_place_cache.sql # place_cache: coords + place names
 shared/
   memory.ts                # Memory types, toMemory/toPhoto, sort/parse
 src/
@@ -47,15 +49,17 @@ src/
     MemoryMap.tsx          # Leaflet map, markers, filters, fixed newest-first timeline
     MemoryDrawer.tsx       # Memory detail panel; mobile swipeable bottom sheet
     MemoryPhotoCard.tsx    # Photo frame + metadata rows
+    PlaceName.tsx          # Place name lookup with coordinate fallback
     PhotoLightbox.tsx      # Full-size photo overlay with keyboard/focus support
     PhotoImage.tsx         # <img> with HEIC fallback
     icons.tsx              # Inline SVG icons
   lib/
-    api.ts                 # Auth + memories + photo API client
+    api.ts                 # Auth + memories + photos + places API client
     config.ts              # Tile URLs and photo source resolution
     pin.ts                 # 4-digit input helpers
     exif.ts                # exifr wrapper
     heic.ts                # Lazy heic-to (libheif) conversion
+    places.ts              # Cached place-name hook/client lookup
     categories.ts          # Labels, colors, filters
     format.ts              # Dates, coordinates, slugs
     clipboard.ts           # Copy/download helpers
@@ -82,6 +86,7 @@ vite.config.ts
 | `GET /api/memories` | session | Returns the whole sorted memory array, joined from D1. |
 | `POST /api/memories` | session + same-origin | Validates one entry and upserts it, replacing its photo rows, in one D1 batch. Used for both create and edit. |
 | `DELETE /api/memories/:id` | session + same-origin | Removes the memory and its photo rows; R2 objects stay. |
+| `GET /api/places?lat=&lng=` | session | Returns `{ lat, lng, placeName, cached }` from D1 `place_cache` or OpenStreetMap Nominatim (rounded to 4 decimals, ~11 m); `placeName: null` means fall back to coordinates. |
 | `POST /api/photos` | session + same-origin | Streams a raw image body to R2 using `X-Object-Key`. |
 | `DELETE /api/photos/:key` | session + same-origin | Deletes an R2 object. Not exposed in the admin UI. |
 | `GET /media/<key>` | session | Streams a photo from R2. |
@@ -124,6 +129,8 @@ Sessions are stateless: the Worker does not store a session list, so changing `S
 5. `/api/memories` reads the `memories` and `memory_photos` tables on each request and joins them in the Worker. Photo rows are ordered by `position`.
 6. Saving validates one entry, upserts the `memories` row, replaces all of that memory's `memory_photos` rows, and returns the new memory count — all in one D1 batch, so a failure cannot leave a half-written memory. Creating and editing use this same path: the composer keeps the original id when editing, so the upsert overwrites the row and its ordered photo set.
 7. Admin deletes remove the memory and its photo rows in one batch. Editing can also drop individual saved photo rows. R2 photo objects are left behind intentionally in both cases; `npm run db:orphans:check` reports unreferenced files.
+8. Displayed coordinates (memory location, photo GPS metadata, admin composer place chips/picker) are rendered by `PlaceName`, which calls `GET /api/places?lat=&lng=`. The Worker normalizes coordinates to four decimal places (~11 m), checks the D1 `place_cache` table (`coord_key`, `lat`, `lng`, `place_name`, `resolved_at`), and only calls Nominatim on a miss. Both found names and definitive misses (`place_name = NULL`) are cached; network/HTTP failures are not cached. The client also deduplicates in-flight requests, caches results in memory for the session, and debounces lookups while typing coordinates. If no place name exists the UI falls back to formatted coordinates.
+9. Nominatim calls run server-side with a descriptive `User-Agent`, an 8-second abort timeout, and a per-isolate serialized queue with a 1.1-second minimum interval to respect OSM's usage policy.
 
 ### Upload pipeline
 
@@ -218,6 +225,7 @@ The GitHub workflow builds once, applies pending D1 migrations with `wrangler d1
 | Cloudflare D1 | Memories and ordered photo metadata. |
 | Cloudflare R2 | Private storage for photo bytes. |
 | OpenStreetMap tiles | Map tiles and attribution. No API key. |
+| OpenStreetMap Nominatim | Server-side reverse geocoding for place names, proxied through session-gated `/api/places` and cached in D1. No API key; polite User-Agent and request throttling. |
 | Google Fonts | Fraunces and Inter. |
 | Google Maps | Outbound "Open in Maps" links. |
 | GitHub Actions | Build and deploy on push to `main`. |

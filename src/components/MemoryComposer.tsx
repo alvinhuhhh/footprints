@@ -9,7 +9,6 @@ import {
   fileBaseName,
   fileExtension,
   formatBytes,
-  formatCoord,
   formatTimestamp,
   isValidLatLng,
   slugify,
@@ -18,6 +17,7 @@ import {
 import { isHeicFile } from '../lib/heic'
 import type { Memory, MemoryCategory, MemoryPhoto, PhotoMetadata } from '../types'
 import { PhotoImage } from './PhotoImage'
+import { PlaceName } from './PlaceName'
 import { Icon } from './icons'
 
 const ACCEPTED_FILES = /\.(?:heic|heif|jpe?g|webp)$/i
@@ -598,7 +598,7 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
                               title="Use this place for the memory"
                             >
                               <Icon name="mapPin" size={12} />
-                              {formatCoord(photo.gps, 4)}
+                              <PlaceName coords={photo.gps!} precision={4} />
                             </button>
                           ) : null}
                           {!photo.takenAt && !photo.camera && !photo.gps ? (
@@ -684,7 +684,7 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
                                   title="Use this place for the memory"
                                 >
                                   <Icon name="mapPin" size={12} />
-                                  {formatCoord(draft.meta.gps, 4)}
+                                  <PlaceName coords={draft.meta.gps!} precision={4} />
                                 </button>
                               ) : null}
                               {!draft.meta.takenAt && !draft.meta.camera && !draft.meta.gps ? (
@@ -844,7 +844,9 @@ export function MemoryComposer({ memory, onClose, onSaved }: MemoryComposerProps
                     Tap the map to refine the pin
                   </span>
                   {pickerPosition ? (
-                    <span className="picker-shell__coords">{formatCoord(pickerPosition, 5)}</span>
+                    <span className="picker-shell__coords">
+                      <PlaceName coords={pickerPosition!} precision={5} />
+                    </span>
                   ) : (
                     <span className="picker-shell__coords">No place picked yet</span>
                   )}

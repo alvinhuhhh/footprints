@@ -11,6 +11,7 @@ Footprints is a **single full-stack Cloudflare Worker**: it serves the React app
 - **Authenticated media** — `/media/<key>` checks the session cookie before streaming from R2. Even the bundled demo photos at `/data/sample/*` are session-gated.
 - **Admin studio at `/admin`** — both partners can unlock with the PIN, drop photos, read EXIF on-device, pick a pin on a mini map, and publish. Any published memory can be reopened to edit its story, captions, place or photos. Uploads stream straight to R2; the memory and its photo metadata are written to D1 in one transaction.
 - **Full-screen Leaflet map** — category markers, filters, smooth `flyTo` moves, and a fixed, scrollable timeline showing newest memories first. On mobile, the memory drawer is a swipeable bottom sheet: drag its handle or header to resize from a minimum height to fullscreen (or anywhere in between), swipe down past the minimum to close, or use the fullscreen toggle button.
+- **Place names instead of raw coordinates** — memory locations, photo GPS links and the admin composer resolve coordinates through a session-gated OpenStreetMap Nominatim reverse-geocode route, falling back to coordinates only when no place name is found. Coordinates and resolved names are cached in D1 so repeated searches do not hit Nominatim again.
 - **EXIF-aware photo cards** — `exifr` reads capture time, GPS and camera metadata; JSON values act as a fallback. Click any photo in the memory drawer to open a full-size lightbox with arrow-key navigation and focus management.
 - **HEIC support** — browsers that cannot render `.heic` / `.heif` fall back to `heic-to` (libheif WASM) automatically.
 
@@ -65,7 +66,7 @@ Both partners share the same PIN and the same content. **Lock** clears the cooki
 
 ### Database
 
-Memories live in the `memories` and `memory_photos` tables in the `footprints-db` D1 database. Schema migrations are in `worker/migrations/`.
+Memories and photo metadata live in the `memories` and `memory_photos` tables; the `place_cache` table stores rounded coordinates and their OpenStreetMap place names (including cached misses) so repeated lookups avoid external requests. Schema migrations are in `worker/migrations/`.
 
 ```bash
 npm run db:migrate:local     # apply migrations to the local D1 database

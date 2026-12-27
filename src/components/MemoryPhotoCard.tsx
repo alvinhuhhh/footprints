@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { resolvePhotoSrc } from '../lib/config'
 import { mergePhotoMetadata, readPhotoMetadata } from '../lib/exif'
-import { formatCoord, formatTimestamp } from '../lib/format'
+import { formatTimestamp } from '../lib/format'
 import type { MemoryPhoto, PhotoMetadata } from '../types'
 import { PhotoImage } from './PhotoImage'
+import { PlaceName } from './PlaceName'
 import { Icon } from './icons'
 
 interface MemoryPhotoCardProps {
@@ -100,7 +101,7 @@ export function MemoryPhotoCard({ photo, index, onView }: MemoryPhotoCardProps) 
                   rel="noreferrer"
                   title="Open photo location in Google Maps"
                 >
-                  {formatCoord(metadata.gps, 4)}
+                  <PlaceName coords={metadata.gps} precision={4} />
                   <Icon name="externalLink" size={11} />
                 </a>
               </dd>

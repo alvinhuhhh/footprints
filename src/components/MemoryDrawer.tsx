@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { categoryMeta } from '../lib/categories'
-import { formatCoord, formatMemoryDate } from '../lib/format'
+import { formatMemoryDate } from '../lib/format'
 import { useSwipeSheet } from '../lib/useSwipeSheet'
 import type { Memory } from '../types'
 import { MemoryPhotoCard } from './MemoryPhotoCard'
 import { PhotoLightbox } from './PhotoLightbox'
+import { PlaceName } from './PlaceName'
 import { categoryStyle } from '../lib/style'
 import { Icon } from './icons'
 
@@ -99,7 +100,7 @@ export function MemoryDrawer({
           <div className="drawer__location">
             <span className="drawer__coord">
               <Icon name="mapPin" size={14} />
-              {formatCoord(memory.coords)}
+              <PlaceName coords={memory.coords} precision={5} />
             </span>
             <a className="text-link" href={mapsUrl} target="_blank" rel="noreferrer">
               Open in Maps

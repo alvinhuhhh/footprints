@@ -89,6 +89,36 @@ export async function fetchMemories(): Promise<unknown> {
   return response.json()
 }
 
+export interface PlaceLookup {
+  lat: number
+  lng: number
+  placeName: string | null
+}
+
+export async function fetchPlace(coords: [number, number]): Promise<PlaceLookup> {
+  const params = new URLSearchParams({
+    lat: String(coords[0]),
+    lng: String(coords[1]),
+  })
+  const response = await authorizedFetch(`/api/places?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) throw new ApiError(await readError(response), response.status)
+  const body = (await response.json()) as {
+    lat?: unknown
+    lng?: unknown
+    placeName?: unknown
+  }
+  return {
+    lat: typeof body.lat === 'number' ? body.lat : coords[0],
+    lng: typeof body.lng === 'number' ? body.lng : coords[1],
+    placeName:
+      typeof body.placeName === 'string' && body.placeName.trim()
+        ? body.placeName.trim()
+        : null,
+  }
+}
+
 export async function saveMemory(memory: Memory): Promise<void> {
   const response = await authorizedFetch('/api/memories', {
     method: 'POST',

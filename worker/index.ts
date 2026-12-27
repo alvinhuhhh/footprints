@@ -9,6 +9,7 @@ import {
 import type { Env } from './env.ts'
 import { handleDeleteMemory, handleGetMemories, handleSaveMemory } from './memories.ts'
 import { handleMedia, handlePhotoDelete, handlePhotoUpload } from './photos.ts'
+import { handleReverseGeocode } from './places.ts'
 
 const JSON_HEADERS = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' }
 
@@ -112,6 +113,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       return json({ error: 'Invalid memory id.' }, 400)
     }
     return handleDeleteMemory(id, env)
+  }
+
+  if (path === '/api/places') {
+    const denied = await requireSession(request, env)
+    if (denied) return denied
+    if (method !== 'GET') return methodNotAllowed()
+    return handleReverseGeocode(request, env)
   }
 
   if (path === '/api/photos') {
